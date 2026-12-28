@@ -21,7 +21,8 @@ from PIL import Image, ImageDraw
 from . import __version__, brand, motion
 from .config import (APP_DIR, DEFAULT_REDIRECT_URI, KEY_NAMES, LED_MODES, MULTI_MODES, MUSIC_STYLES, PROGRESS_STYLES,
                      VOLUME_MODES)
-from . import oled_preview
+from . import oled_preview, updater
+from .knob import percent, suggest_middle
 from .controls import Box, Dropdown, RoundButton, SegmentedButton, Switch, still, text_on
 
 ACCENT_MODES = {"keep": "Show as is (č š ž)", "plain": "Plain letters (c s z)"}
@@ -69,7 +70,7 @@ GUIDE_SECTIONS = [
         "Rest when nothing plays: after the chosen time without music the lights dim or switch off, "
         "and the keyboard screen can show a clock. Music playing or any key press wakes it up.",
         "Night hours: between the two times the lights dim or switch off – or the screen too. "
-        "Pop-ups for key presses still show. (Resting and night hours need keyboard firmware v7.)",
+        "Pop-ups for key presses still show. (Resting and night hours need Pepinot v0.7 or newer.)",
     ]),
     ("Effects", [
         "Pick an effect at the top of the tab: Pressed keys, Music starts or Music pauses.",
@@ -88,6 +89,7 @@ GUIDE_SECTIONS = [
     ("Display", [
         "Accented letters (č š ž) and Cyrillic: keep Automatic unless letters show as gaps. "
         "Send test text shows what your keyboard can display.",
+        "Japanese, Korean, Chinese, Arabic, Greek and other scripts show as well, with Pepinot v0.8 or newer.",
         "Show what was pressed: short pop-ups like Paused, Next, Liked on the keyboard screen.",
         "The preview shows the keyboard screen with the song playing now and where it is in the song.",
     ]),
@@ -97,10 +99,11 @@ GUIDE_SECTIONS = [
         "Clock when nothing plays: after the chosen time without music the keyboard's screen shows the "
         "time. Music playing or any key press brings the song back.",
         "Screen off at night: between the two times the screen stays dark. Pop-ups for key presses still "
-        "show. (The clock and night hours need keyboard firmware v7.)",
+        "show. (The clock and night hours need Pepinot v0.7 or newer.)",
     ]),
     ("Volume knob calibration", [
-        "Buttons tab > Calibrate: turn the knob fully down, to the middle, then fully up. "
+        "Buttons tab > Calibrate: turn the knob fully down, then fully up. The app works out the middle; "
+        "check it, and press Set as 50 % if you want it somewhere else. "
         "The keyboard stores it, so its own volume bar shows the right number.",
     ]),
     ("Status", [
@@ -121,11 +124,10 @@ GUIDE_SECTIONS = [
     ("If something is wrong", [
         f"Logs: %APPDATA%\\{brand.SLUG}\\app.log (and crash.log after a crash).",
         "Login problems: Log out, then Connect again with your Client ID.",
-        "Firmware: README.md of the project explains how to put it on the keyboard." if brand.PUBLIC else
-        "Firmware: FIRMWARE.md in the project folder explains flashing and how to go back to "
-        "the original firmware.",
+        f"Keyboard software (above the tabs) puts {brand.FIRMWARE} on the keyboard, or goes back to what was on it. "
+        "It always saves what is on the keyboard first.",
         "If the keyboard's own software ever freezes, it restarts itself within 8 seconds "
-        "(firmware v7); the log notes it.",
+        "(Pepinot v0.7 or newer); the log notes it.",
     ]),
 ]
 
@@ -833,6 +835,7 @@ class App:
         self._stage = motion.Stage(root)  # pages slide and fade in here
         wrap = self._wrap = ctk.CTkFrame(root, fg_color="transparent")
         wrap.grid(padx=20, pady=(18, 14), sticky="nsew")
+        self.updating = False        # the keyboard's software is being saved or replaced
         self._drawer = None          # Guide / Version changes panel, built on first open
         self._drawer_open = False
         self._drawer_page_name = "guide"
@@ -930,7 +933,7 @@ class App:
                     "Plug it in with a USB data cable;\nthe app looks for it every 2 seconds.")
         fw = s.get("fw") or 0
         lines = ["Keyboard connected",
-                 "Firmware: " + (f"{brand.FIRMWARE} v{fw}" if fw else "original (one colour for all keys)" if c.rgb else "original")]
+                 "Firmware: " + (f"{brand.FIRMWARE} {updater.version_name(fw)}" if fw else "original (one colour for all keys)" if c.rgb else "original")]
         lines.append("Lights: green only" if not c.rgb else f"Lights: {LED_MODES.get(c.led_mode, c.led_mode)}"
                      + ("" if c.led_mode == "off" else f", {c.led_brightness}%"))
         if getattr(self.service, "_dark", False):
@@ -955,7 +958,7 @@ class App:
                       f"Keyboard memory: {used} of {st['total_kb']} KB used",
                       f"Keyboard running for {up_txt}"]
         elif fw:
-            lines += ["", "Keyboard usage needs firmware v6"]
+            lines += ["", "Keyboard usage needs Pepinot v0.6 or newer"]
         lines += self._pc_usage()
         last = s.get("last_button")
         if last:
@@ -1124,6 +1127,8 @@ class App:
 
     def _build_keyboard(self, master) -> ctk.CTkFrame:
         f = card(master, "Keyboard")
+        ghost_button(f, "Keyboard software", self.keyboard_software).grid(
+            row=0, column=2, sticky="e", padx=18, pady=(14, 6))
         self.tabs = SegmentedButton(
             f, values=self._tab_names(), command=self._switch_tab, height=38,
             font=font(15), corner_radius=10,
@@ -1284,6 +1289,10 @@ class App:
         fr.rebuild() redraws it (selected colour, saved colours)."""
         fr = ctk.CTkFrame(master, fg_color="transparent")
         fr._state = None
+        fr._dots = {}
+
+        def ring(col: str, cur: str) -> str:
+            return C["card"] if col.upper() != cur else C["green"] if cur == "#FFFFFF" else "#FFFFFF"
 
         def chosen(col: str) -> None:
             on_pick(col.upper())
@@ -1294,16 +1303,20 @@ class App:
             saved = [c for c in self.cfg.custom_colors if c not in SWATCHES][:4]
             if fr._state == (cur, tuple(saved)):
                 return
+            same_dots = fr._state is not None and fr._state[1] == tuple(saved)
             fr._state = (cur, tuple(saved))
+            if same_dots:  # only the ring moves; making the row anew takes long enough to be felt
+                for col, b in fr._dots.items():
+                    self._set(b, border_color=ring(col, cur))
+                return
             for w in fr.winfo_children():
                 w.destroy()
+            fr._dots = {}
             for k, col in enumerate(SWATCHES + saved):
-                sel = col.upper() == cur
                 b = RoundButton(fr, text="", width=26, height=26, corner_radius=13, fg_color=col, hover_color=col,
                                   border_width=2,
-                                  border_color=(C["green"] if col.upper() == "#FFFFFF" else "#FFFFFF") if sel
-                                  else C["card"],
-                                  command=lambda col=col: chosen(col))
+                                  border_color=ring(col, cur), command=lambda col=col: chosen(col))
+                fr._dots[col] = b
                 if k >= len(SWATCHES):
                     b.bind("<Button-3>", lambda e, col=col: (self._remove_saved(col), self._rebuild_swatches()))
                 b.grid(row=0, column=k, padx=2)
@@ -1611,7 +1624,7 @@ class App:
 
     def _try_fx(self, kind: str) -> None:
         if self.service.status.get("fw", 0) < 2:
-            self.say("Effects need the new keyboard firmware (v2 or newer).", C["amber"])
+            self.say("Effects need Pepinot: Keyboard software, above the tabs, installs it.", C["amber"])
             return
         self.service.try_effect(kind)
         self.say({"reactive": "Showing a few key presses…", "play": "Showing the 'music starts' effect…",
@@ -1783,7 +1796,7 @@ class App:
         self._apply()
         self._stage.fade(self._oled_box, self._refresh_oled)
         if self.service.status.get("fw", 0) < 4:
-            self.say("The progress bar needs keyboard firmware v4.", C["amber"])
+            self.say("The progress bar needs Pepinot v0.4 or newer.", C["amber"])
         else:
             self.say("Saved – the keyboard shows it now.")
 
@@ -1810,7 +1823,7 @@ class App:
         style = self.cfg.progress_style
         times = style == "times"
         phase = times and self.cfg.progress_alt and int(time.monotonic() / 2.5) % 2 == 1  # like the keyboard
-        img = oled_preview.render(style, self.cfg.progress_alt, shorten(title, 18), shorten(artist, 24),
+        img = oled_preview.render(style, self.cfg.progress_alt, title, artist,
                                   pos, length, show_artist_phase=phase,
                                   elapsed=self.cfg.progress_elapsed, remaining=self.cfg.progress_remaining,
                                   whole=self.cfg.progress_whole)
@@ -1949,7 +1962,7 @@ class App:
         self._refresh_rest()
         fw = self.service.kb.fw_version if self.service.kb.connected else 0
         if 0 < fw < 7:
-            self.say("Resting and night hours need keyboard firmware v7.", C["amber"])
+            self.say("Resting and night hours need Pepinot v0.7 or newer.", C["amber"])
         else:
             self.say("Saved.")
 
@@ -2016,10 +2029,22 @@ class App:
         threading.Thread(target=run, daemon=True).start()
 
     def say(self, text: str, color: str | None = None) -> None:
-        self.msg.configure(text=fit(text, self.f_msg, 385), text_color=color or C["sub"])
+        # Both side by side must never be wider than the window: it would be laid out anew, which is felt.
+        # So the version makes room for a long message.
+        beside = 530 - self.ver_lbl.winfo_reqwidth() / ctk.ScalingTracker.get_window_scaling(self.root)
+        if self.f_msg.measure(text) > beside:
+            self.ver_lbl.grid_remove()
+        else:
+            self.ver_lbl.grid()
+        self.msg.configure(text=fit(text, self.f_msg, 530), text_color=color or C["sub"])
         if self._msg_job:
             self.root.after_cancel(self._msg_job)
-        self._msg_job = self.root.after(5000, lambda: self.msg.configure(text=""))
+        self._msg_job = self.root.after(5000, self._say_done)
+
+    def _say_done(self) -> None:
+        self._msg_job = None
+        self.msg.configure(text="")
+        self.ver_lbl.grid()
 
     def _apply(self) -> None:
         self.cfg.save()
@@ -2148,7 +2173,7 @@ class App:
                 on = key == recent
                 self._set(lb, text_color=C["green"] if on else C["text"], font=self.f_row_b if on else self.f_row)
         fw = s.get("fw")
-        fw_txt = "" if not s["keyboard"] or fw is None else (f"  ·  {brand.FIRMWARE} v{fw}" if fw else "  ·  original firmware")
+        fw_txt = "" if not s["keyboard"] or fw is None else (f"  ·  {brand.FIRMWARE} {updater.version_name(fw)}" if fw else "  ·  original firmware")
         self._set(self.ver_lbl, text=f"v{__version__}{fw_txt}")
         knob = s.get("knob")
         self._set(self._rows["knob"], text="Volume knob" + (f"  ·  {knob}%" if knob is not None else ""))
@@ -2294,6 +2319,9 @@ class App:
             self.tray.hint_once()
 
     def quit(self) -> None:
+        if self.updating:  # not halfway through
+            self.show()
+            return
         self._keep_position()
         self._stage.stop()
         if self.tray:
@@ -2676,6 +2704,9 @@ class App:
             return
         KnobCalibration(self)
 
+    def keyboard_software(self) -> None:
+        KeyboardSoftware(self)
+
     # ---- display ----------------------------------------------------------
 
     def _pick_text(self, field: str, modes: dict, label: str) -> None:
@@ -2852,7 +2883,7 @@ class App:
                      C["amber"])
         elif self.cfg.led_mode == "music":
             if self.service.status.get("fw", 0) < 2:
-                self.say("Music mode needs the new keyboard firmware (v2 or newer).", C["amber"])
+                self.say("Music mode needs Pepinot: Keyboard software, above the tabs, installs it.", C["amber"])
             else:
                 self.say("Each key follows part of the music: Like = bass … Next = treble.")
 
@@ -3064,17 +3095,18 @@ class App:
 
 
 class KnobCalibration:
-    """Three-step dialog: knob fully down, middle, fully up."""
+    """Knob fully down, fully up; the middle follows from those, and can be checked and moved."""
 
     STEPS = [
-        ("Turn the knob all the way down", "knob_lo"),
-        ("Turn the knob to the middle", "knob_mid"),
-        ("Turn the knob all the way up", "knob_hi"),
+        ("Turn the knob all the way down", "The volume won't change while you calibrate."),
+        ("Turn the knob all the way up", "The volume won't change while you calibrate."),
+        ("Check the middle", "Turn the knob to where you want 50 %. If it says something else there, press "
+                             "Set as 50 %."),
     ]
 
     def __init__(self, app: "App") -> None:
         self.app = app
-        self.values: dict[str, int] = {}
+        self.lo = self.mid = self.hi = 0
         self.step = 0
         self.fw3 = app.service.status.get("fw", 0) >= 3  # keyboard calibrates itself, 12-bit readings
         app.service.calibrating = True
@@ -3093,16 +3125,18 @@ class KnobCalibration:
         self.lbl_step.grid(row=0, column=0, sticky="w", padx=20, pady=(18, 0))
         self.lbl_text = ctk.CTkLabel(box, text="", font=font(17, True), text_color=C["text"], height=28)
         self.lbl_text.grid(row=1, column=0, sticky="w", padx=20)
-        ctk.CTkLabel(box, text="The volume won't change while you calibrate.", font=font(12),
-                     text_color=C["muted"], height=18).grid(row=2, column=0, sticky="w", padx=20, pady=(2, 10))
+        self.lbl_hint = ctk.CTkLabel(box, text="\n", font=font(12), text_color=C["muted"], height=36, justify="left",
+                                     anchor="nw", wraplength=300)
+        self.lbl_hint.grid(row=2, column=0, sticky="ew", padx=20, pady=(2, 6))
         self.lbl_raw = ctk.CTkLabel(box, text="", font=font(40, True), text_color=C["text"], height=52)
         self.lbl_raw.grid(row=3, column=0, pady=(4, 0))
-        ctk.CTkLabel(box, text="knob reading", font=font(11), text_color=C["muted"], height=16).grid(
-            row=4, column=0, pady=(0, 14))
+        self.lbl_unit = ctk.CTkLabel(box, text="", font=font(11), text_color=C["muted"], height=16)
+        self.lbl_unit.grid(row=4, column=0, pady=(0, 14))
         btns = ctk.CTkFrame(box, fg_color="transparent")
         btns.grid(row=5, column=0, sticky="ew", padx=20, pady=(0, 18))
         btns.grid_columnconfigure(1, weight=1)
         ghost_button(btns, "Reset", self.reset).grid(row=0, column=0)
+        self.btn_mid = ghost_button(btns, "Set as 50 %", self.set_middle)
         self.btn_next = ctk.CTkButton(btns, text="Next", command=self.next, width=110, height=36, corner_radius=18,
                                       fg_color=C["green"], hover_color=C["green_hover"], text_color="#000000",
                                       font=font(14, True))
@@ -3115,39 +3149,65 @@ class KnobCalibration:
         w.after(100, w.grab_set)
 
     def _show_step(self) -> None:
-        text, _ = self.STEPS[self.step]
+        text, hint = self.STEPS[self.step]
+        last = self.step == 2
         self.lbl_step.configure(text=f"STEP {self.step + 1} OF 3")
         self.lbl_text.configure(text=text)
-        self.btn_next.configure(text="Save" if self.step == 2 else "Next")
+        self.lbl_hint.configure(text=hint)
+        self.lbl_unit.configure(text="volume here" if last else "knob reading")
+        self.btn_next.configure(text="Save" if last else "Next")
+        if last:
+            self.btn_mid.grid(row=0, column=1, sticky="e", padx=(0, 10))
+        else:
+            self.btn_mid.grid_remove()
+
+    def _raw(self) -> int | None:
+        return self.app.service.status.get("knob_raw")
 
     def _tick(self) -> None:
         if not self.win.winfo_exists():
             return
         if self.fw3:
             self.app.service.request_state()  # the keyboard only reports on change otherwise
-        raw = self.app.service.status.get("knob_raw")
-        self.lbl_raw.configure(text="-" if raw is None else str(raw))
+        raw = self._raw()
+        if raw is None:
+            text = "-"
+        elif self.step == 2:
+            text = f"{percent(raw, self.lo, self.mid, self.hi)} %"
+        else:
+            text = str(raw)
+        if self.lbl_raw.cget("text") != text:
+            self.lbl_raw.configure(text=text, text_color=C["green"] if text == "50 %" else C["text"])
         self.win.after(120, self._tick)
 
-    def next(self) -> None:
-        raw = self.app.service.status.get("knob_raw")
+    def set_middle(self) -> None:
+        raw = self._raw()
         if raw is None:
             return
-        self.values[self.STEPS[self.step][1]] = raw
-        if self.step < 2:
-            self.step += 1
-            self._show_step()
+        margin = 0.02 * abs(self.hi - self.lo)
+        if min(self.lo, self.hi) + margin < raw < max(self.lo, self.hi) - margin:
+            self.mid = raw
+        else:
+            self.lbl_hint.configure(text="That is one of the ends. Turn the knob to the middle first.")
+
+    def next(self) -> None:
+        raw = self._raw()
+        if raw is None:
             return
-        lo, mid, hi = self.values["knob_lo"], self.values["knob_mid"], self.values["knob_hi"]
-        if abs(hi - lo) < (800 if self.fw3 else 20) or not (min(lo, hi) < mid < max(lo, hi)):
-            self.app.say("Calibration didn't look right (knob barely moved?). Try again.", C["amber"])
-            self.step = 0
-            self.values.clear()
-            self._show_step()
+        if self.step == 0:
+            self.lo = raw
+        elif self.step == 1:
+            if abs(raw - self.lo) < (800 if self.fw3 else 20):
+                self.lbl_hint.configure(text="The knob has barely moved. Turn it all the way up, then press Next.")
+                return
+            self.hi, self.mid = raw, suggest_middle(self.lo, raw)
+        else:
+            self._save(self.lo, self.mid, self.hi)
+            self.app.say("Knob calibrated.", C["green"])
+            self.close()
             return
-        self._save(lo, mid, hi)
-        self.app.say(f"Knob calibrated: middle now reads 50% (raw {mid}).", C["green"])
-        self.close()
+        self.step += 1
+        self._show_step()
 
     def reset(self) -> None:
         cfg = self.app.cfg
@@ -3169,6 +3229,249 @@ class KnobCalibration:
 
     def close(self) -> None:
         self.app.service.calibrating = False
+        try:
+            self.win.grab_release()
+        except Exception:  # noqa: BLE001
+            pass
+        self.win.destroy()
+
+
+class KeyboardSoftware:
+    """Update the keyboard, save what is on it, or put a saved one back. The work is in updater.py."""
+
+    WIDTH = 400
+
+    def __init__(self, app: "App") -> None:
+        self.app, self.job = app, None
+        w = self.win = ctk.CTkToplevel(app.root)
+        open_without_flash(w)
+        w.title("Keyboard software")
+        w.configure(fg_color=C["bg"])
+        no_resize(w)
+        w.transient(app.root)
+        w.protocol("WM_DELETE_WINDOW", self.close)
+        w.bind("<Escape>", lambda e: self.close())
+        box = self.box = Box(w, fg_color=C["card"], corner_radius=14, border_width=1, border_color=C["border"])
+        box.grid(padx=20, pady=20)
+        box.grid_columnconfigure(0, weight=1, minsize=round(self.WIDTH * ctk.ScalingTracker.get_widget_scaling(w)))
+
+        def line(row: int, size: int, color: str, bold: bool = False, pady=0, height: int = 18) -> ctk.CTkLabel:
+            lb = ctk.CTkLabel(box, text="", font=font(size, bold), text_color=color, height=height, justify="left",
+                              anchor="w", wraplength=self.WIDTH - 40)
+            lb.grid(row=row, column=0, sticky="ew", padx=20, pady=pady)
+            return lb
+
+        self.lbl_head = line(0, 11, C["green"], True, (18, 0))
+        self.lbl_title = line(1, 17, C["text"], True, height=28)
+        self.lbl_text = line(2, 12, C["sub"], pady=(2, 12))
+        self.bar = ctk.CTkProgressBar(box, height=6, corner_radius=3, fg_color=C["field"], progress_color=C["green"])
+        self.bar.grid(row=3, column=0, sticky="ew", padx=20, pady=(2, 20))
+        btns = self.btns = ctk.CTkFrame(box, fg_color="transparent")
+        btns.grid(row=4, column=0, sticky="ew", padx=20, pady=(0, 18))
+        btns.grid_columnconfigure(1, weight=1)
+        self.btn_save = ghost_button(btns, "Back up now", self.save)
+        self.btn_save.grid(row=0, column=0)
+        self.btn_main = ctk.CTkButton(btns, text="", command=self.update, height=36, corner_radius=18,
+                                      fg_color=C["green"], hover_color=C["green_hover"], text_color="#000000",
+                                      font=font(14, True))
+        self.btn_main.grid(row=0, column=2)
+        old = self.old = ctk.CTkFrame(box, fg_color="transparent")
+        old.grid(row=5, column=0, sticky="ew", padx=20, pady=(0, 18))
+        old.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(old, text="Go back to a backup", font=font(13), text_color=C["text"], anchor="w", height=24).grid(
+            row=0, column=0, sticky="w", pady=(0, 4))
+        ghost_button(old, "Open folder", self.open_folder).grid(row=0, column=1, sticky="e", pady=(0, 4))
+        self.m_old = option_menu(old, lambda v: None)
+        self.m_old.grid(row=1, column=0, sticky="ew", padx=(0, 10))
+        self.btn_old = ghost_button(old, "Restore", self.restore)
+        self.btn_old.grid(row=1, column=1, sticky="e")
+        self.files: dict[str, Path] = {}
+        self.ask = None          # what the next click on the main button does, when it is asked for confirmation
+        self._shown = None
+        self.best, self.look = updater.BUNDLED, "looking"  # the newest firmware known; looking, found or offline
+        self._looked: updater.Firmware | Exception | None = None
+        threading.Thread(target=self._look, name="firmware", daemon=True).start()
+        self._idle()
+        self._place()
+        self._tick()
+        w.after(100, w.grab_set)
+
+    def _look(self) -> None:
+        """Asks GitHub for a newer firmware, only while this window is open. _tick picks up the answer."""
+        try:
+            self._looked = updater.newest()
+        except Exception as e:  # noqa: BLE001
+            log.info("no answer from GitHub about the firmware: %s", e)
+            self._looked = e
+
+    # ---- what it shows ----
+
+    def on_it(self) -> str:
+        """What is on the keyboard, or nothing if it isn't connected."""
+        s = self.app.service.status
+        if not s["keyboard"]:
+            return ""
+        return f"{brand.FIRMWARE} {updater.version_name(s['fw'])}" if s.get("fw") else "original firmware"
+
+    def _say(self, head: str, title: str, text: str, color: str | None = None) -> None:
+        self.lbl_head.configure(text=head, text_color=color or C["green"])
+        self.lbl_title.configure(text=title)
+        self.lbl_text.configure(text=text)
+
+    def _buttons(self, main: str, left: str = "", old: bool = False, bar: bool = False) -> None:
+        for w, on in ((self.btns, bool(main)), (self.old, old and bool(self.files)), (self.bar, bar),
+                      (self.btn_save, bool(left))):
+            (w.grid if on else w.grid_remove)()
+        if main:
+            self.btn_main.configure(text=main)
+        if left:
+            self.btn_save.configure(text=left)
+
+    def _idle(self) -> None:
+        """The start page. Redrawn when the keyboard comes or goes."""
+        self.ask = None
+        now, new = self.on_it(), f"{brand.FIRMWARE} {updater.version_name(self.best.version)}"
+        self._shown = now
+        self.files = {p.stem: p for p in updater.backups()}
+        self.m_old.configure(values=list(self.files) or ["-"])
+        if self.files and self.m_old.get() not in self.files:
+            self.m_old.set(next(iter(self.files)))
+        fw = self.app.service.status.get("fw") if now else None
+        if not now:
+            self._say("NOT CONNECTED", "Plug in the keyboard",
+                      "If it is plugged in and stays dark, open it, hold B on the small board, tap R and let go of B. "
+                      "Then press the button.", C["amber"])
+            self._buttons(f"Install {new}", old=True)
+        elif fw == self.best.version:
+            self._say("UP TO DATE", now, {
+                "looking": "Looking on GitHub for a newer version…",
+                "found": "This is the newest version.",
+            }.get(self.look, "GitHub can't be reached now, so there may be a newer version."))
+            self._buttons("Install again", "Back up now", old=True)
+        elif fw and fw > self.best.version:
+            self._say("UP TO DATE", now, f"This is newer than {updater.version_name(self.best.version)}, "
+                      + ("the newest on GitHub." if self.look == "found" else "which comes with the app."))
+            self._buttons(f"Install {new}", "Back up now", old=True)
+        else:
+            self._say("UPDATE AVAILABLE", f"Update to {new}",
+                      f"On the keyboard now: {now}. It is saved first, so you can always go back to it. "
+                      "This takes about half a minute."
+                      + (" The new version is downloaded from GitHub." if self.best.url else ""))
+            self._buttons("Update", "Back up now", old=True)
+
+    def _place(self) -> None:
+        self.win.update_idletasks()  # as large as its content
+        sc = ctk.ScalingTracker.get_window_scaling(self.win)
+        place_over(self.win, self.app.root, math.ceil(self.box.winfo_reqwidth() / sc) + 40,
+                   math.ceil(self.box.winfo_reqheight() / sc) + 40)
+
+    # ---- what it does ----
+
+    def update(self) -> None:
+        if self.ask:
+            self.ask()
+        elif self.app.service.status.get("fw", 0) < self.best.version and self.on_it():
+            self._install()
+        else:  # not the plain update: say what happens first
+            self._confirm(f"Install {brand.FIRMWARE} {updater.version_name(self.best.version)}?",
+                          "What is on the keyboard is saved first.", "Install", self._install)
+
+    def _confirm(self, title: str, text: str, button: str, go) -> None:
+        self.ask = go
+        self._say("KEYBOARD SOFTWARE", title, text)
+        self._buttons(button, "Cancel")
+        self._place()
+
+    def _install(self) -> None:
+        self._start(self.best, self.best.version)
+
+    def restore(self) -> None:
+        path = self.files.get(self.m_old.get())
+        if path is None:
+            return
+
+        def go() -> None:
+            try:
+                uf2 = path.read_bytes()
+            except OSError:
+                uf2 = b""
+            self._start(uf2, None)
+
+        self._confirm("Restore this backup?", f"{path.stem}\n\nWhat is on the keyboard now is saved first. "
+                      "This takes about a minute.", "Restore", go)
+
+    def save(self) -> None:
+        if self.ask:  # the button says Cancel
+            self._idle()
+            self._place()
+        else:
+            self._start(None, None)
+
+    def open_folder(self) -> None:
+        updater.BACKUPS.mkdir(parents=True, exist_ok=True)
+        os.startfile(updater.BACKUPS)
+
+    def _start(self, uf2: updater.Firmware | bytes | None, expect: int | None) -> None:
+        if self.job:
+            return
+        self.ask = None
+        self.app.updating = True
+        self.job = updater.Job(self.app.service, self.on_it() or "unknown firmware", uf2, expect)
+        self.bar.set(0)
+        self._say("PLEASE WAIT", "Starting", "Leave the keyboard plugged in. It goes dark for a while.")
+        self._buttons("", bar=True)
+        self._place()
+        self.job.start()
+
+    def _tick(self) -> None:
+        if not self.win.winfo_exists():
+            return
+        job = self.job
+        if job and job.done:
+            self._finish(job)
+        elif job:
+            step, share = job.step, job.share
+            title = step if share is None else f"{step}  ·  {share:.0%}"
+            if self.lbl_title.cget("text") != title:
+                self.lbl_title.configure(text=title)
+                self.bar.set(share or 0)
+        elif self.ask is None and self._shown is not None and (self._looked is not None
+                                                               or self.on_it() != self._shown):
+            if self._looked is not None:
+                ok = isinstance(self._looked, updater.Firmware)
+                self.best, self.look = (self._looked if ok else self.best), "found" if ok else "offline"
+                self._looked = None
+            self._idle()
+            self._place()
+        self.win.after(120, self._tick)
+
+    def _finish(self, job) -> None:
+        self.job, self.app.updating, self._shown = None, False, None
+        kept = f"\n\nBackup: {job.saved.stem}" if job.saved else ""
+        if job.error:
+            self._say("NOT DONE", "That didn't work", job.error + kept, C["amber"])
+            self.ask = self._back
+            self._buttons("Back")
+        else:
+            now = self.on_it() or "The keyboard is back"
+            if job.uf2 is None:
+                text = "What is on the keyboard is saved." if job.saved else "The keyboard's chip is empty."
+            elif job.expect:
+                text = "The keyboard is updated. If the volume knob is off, press Calibrate next to Volume knob."
+            else:
+                text = "The backup is on the keyboard again."
+            self._say("DONE", now, text + kept)
+            self.ask = self.close
+            self._buttons("Close")
+        self._place()
+
+    def _back(self) -> None:
+        self._idle()
+        self._place()
+
+    def close(self) -> None:
+        if self.job:  # not halfway through
+            return
         try:
             self.win.grab_release()
         except Exception:  # noqa: BLE001

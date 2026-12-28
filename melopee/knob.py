@@ -9,6 +9,29 @@ end makes fully down / up always exactly 0 / 100 despite noise. Same maths as th
 from __future__ import annotations
 
 
+# How far through its range the pot is at half rotation; so the middle can be suggested from the two ends.
+TAPER = 0.147
+REST = 1.5  # % on both sides of the middle that count as 50 (firmware v8+)
+
+
+def suggest_middle(lo: float, hi: float) -> int:
+    return round(lo + TAPER * (hi - lo))
+
+
+def percent(raw: float, lo: int, mid: int, hi: int) -> int:
+    """What a keyboard with firmware v8 makes of a reading, 0..100."""
+    if not min(lo, hi) < mid < max(lo, hi):
+        return 0
+    dead = 0.01 * (hi - lo)
+    lo, hi = lo + dead, hi - dead
+    t = (raw - lo) / (mid - lo)
+    pct = 50 * t if t <= 1 else 50 + 50 * (raw - mid) / (hi - mid)
+    if abs(pct - 50) <= REST:
+        return 50
+    pct = pct * 50 / (50 - REST) if pct < 50 else 100 - (100 - pct) * 50 / (50 - REST)
+    return round(min(100.0, max(0.0, pct)))
+
+
 def calibrate(raw: int, lo: int = 0, mid: int = 50, hi: int = 100) -> int:
     if hi == lo or not (min(lo, hi) < mid < max(lo, hi)):
         return raw

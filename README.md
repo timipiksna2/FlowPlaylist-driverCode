@@ -74,11 +74,19 @@ The board and the original idea are KnedlOF's: see
 
 ### Put Pepinot on it
 
-1. Hold **B** on the XIAO, tap **R**, and let go of **B**. A drive called **RPI-RP2** appears.
-2. Copy `Pepinot.uf2` (in the download) onto it. The keyboard restarts by itself.
+Press **Keyboard software**, above the tabs, then **Update**. Melopee first saves what is on the keyboard, then puts
+Pepinot on it; that takes about half a minute. The window looks for the newest Pepinot in this project's
+[releases](https://github.com/timipiksna2/Melopee/releases); offline it uses the one that comes with the app. In the same window you can go back to a backup. The backups are in
+`%APPDATA%\Melopee\backups`. If the volume knob is off afterwards, press **Calibrate** next to *Volume knob*.
 
-Keep a copy of what was on it if you might want it back: in the same mode, `picotool save -a backup.uf2`.
-Afterwards press **Calibrate** next to *Volume knob* in the app.
+If the keyboard doesn't go into update mode by itself: hold **B** on the XIAO, tap **R**, let go of **B**, and press the
+button again.
+
+By hand, without a backup: in that mode a drive called **RPI-RP2** appears. Copy `Pepinot.uf2` (in the download) onto it.
+
+How the backup works: [firmware/backup_helper](firmware/backup_helper) is a small program that runs in the board's memory
+only, reads the flash and sends it over USB. It has no code that writes to the flash. `python firmware/backup_helper/build.py`
+builds it.
 
 To build it yourself, with [arduino-cli](https://arduino.github.io/arduino-cli/), the
 [arduino-pico](https://github.com/earlephilhower/arduino-pico) core and the libraries *Adafruit TinyUSB*,

@@ -18,6 +18,16 @@ struct Marquee {
   }
 };
 
+// v8: a line of the song that the fonts can't show, drawn by the app (rows of bits, leftmost lowest)
+#define PIC_MAX (16 * 96)
+struct Picture {
+  uint16_t w = 0;
+  uint8_t h = 0;
+  bool on = false;
+  uint8_t bits[PIC_MAX];
+  uint16_t size() const { return (w + 7) / 8 * h; }
+};
+
 // Saved in flash (EEPROM emulation). New fields go at the END so older saved data still loads.
 struct Settings {
   uint32_t magic;

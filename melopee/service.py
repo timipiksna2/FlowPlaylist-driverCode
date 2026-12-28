@@ -20,6 +20,7 @@ from spotipy.oauth2 import SpotifyOauthError
 from . import brand, mediakeys, spotify_window
 from .knob import calibrate
 from .spectrum import Spectrum
+from . import picture
 from .text import for_display
 from .config import PROGRESS_STYLES, Config
 from .device import Disconnected, Keyboard
@@ -117,6 +118,7 @@ class Service:
         self._client_lock = threading.Lock()
         self._actions: queue.Queue[str] = queue.Queue()
         self._stop = threading.Event()
+        self._lent, self._let_go = threading.Event(), threading.Event()  # see lend_keyboard
         self._shown: tuple[str, str] | None = None
         self._next_poll = 0.0
         self._backoff_until = 0.0  # Spotify's rate limit
@@ -200,6 +202,18 @@ class Service:
             pass
         self.kb.close()
 
+    def lend_keyboard(self) -> bool:
+        """The updater needs the keyboard for itself. True once it is free."""
+        self._let_go.clear()
+        self._lent.set()
+        if self._let_go.wait(6):
+            return True
+        self._lent.clear()
+        return False
+
+    def take_keyboard_back(self) -> None:
+        self._lent.clear()
+
     def set_config(self, config: Config) -> None:
         old, self.config = self.config, config
         if config.client_id != old.client_id:
@@ -261,6 +275,12 @@ class Service:
         volume = None
         while not self._stop.is_set():
             self._beat("keyboard")
+            if self._lent.is_set():  # the updater has it
+                self.kb.close()
+                self.status["keyboard"] = False
+                self._let_go.set()
+                self._stop.wait(0.1)
+                continue
             if not self.kb.connected:
                 self.status["keyboard"] = False
                 try:
@@ -946,7 +966,14 @@ class Service:
             return
         cfg = self.config
         cyr = self._cyrillic_mode()
-        self.kb.set_track(for_display(artist, cfg.text_accents, cyr), for_display(title, cfg.text_accents, cyr))
+        artist_, title_ = (for_display(picture.without_emoji(t), cfg.text_accents, cyr) for t in (artist, title))
+        self.kb.set_track(artist_, title_)
+        if self.kb.fw_version >= 8:
+            for text, rows in ((title_, picture.TITLE), (artist_, picture.ARTIST)):
+                if picture.needed(text):
+                    width, bits = picture.draw(text, rows)
+                    if width:
+                        self.kb.set_picture(rows == picture.TITLE, width, rows, bits)
         self._shown = (artist, title)
 
     def _show_again(self) -> None:

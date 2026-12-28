@@ -16,7 +16,11 @@
 //       No command for 25 s (app closed or stuck): clock or "App not running", lights dimmed;
 //       after 30 min of that, screen and lights off. Hardware watchdog restarts a stuck keyboard;
 //       input report byte 25 = 1 when the last restart came from the watchdog.
-//   input report byte 6 = volume 0..100 (calibrated), byte 8 = firmware version (4),
+//   v8: 'I' a line as a picture, for scripts the fonts don't have (Japanese, Arabic ...); binary:
+//       line (0 artist, 1 title), width u16, height, offset u16, then up to 57 bytes of it. Shown once
+//       complete, until the next '2' / '3' for that line.
+//       The knob rests at 50: the middle 3 % of its way all count as 50.
+//   input report byte 6 = volume 0..100 (calibrated), byte 8 = firmware version (8 = "v0.8.0-alpha"),
 //   byte 9 = number of key LEDs, bytes 10-11 = raw knob reading 0..4095 (little endian)
 // Other improvements: debounced buttons that never lose a quick press, filtered knob,
 // Cyrillic + Latin Extended text, smooth marquee scrolling, proper two-line notifications,
@@ -32,7 +36,7 @@
 
 #include "types.h"
 
-#define FW_VERSION 7
+#define FW_VERSION 8  // shown as v0.8.0-alpha
 #define KEYBOARD_NAME "Pepinot"  // on its screen and over USB
 #define NUM_KEYS 6
 #define LED_PIN D7
@@ -54,7 +58,7 @@ uint8_t const desc_hid_report[] = {TUD_HID_REPORT_DESC_GENERIC_INOUT(REPORT_SIZE
 Adafruit_USBD_HID usb_hid;
 
 // Host commands arrive in a TinyUSB callback; queue them and handle them in loop().
-#define QSIZE 16
+#define QSIZE 40  // a picture comes in up to 27 parts
 Cmd cmdQueue[QSIZE];
 volatile uint8_t qHead = 0, qTail = 0;
 
@@ -95,6 +99,9 @@ bool noteOn = false, volumeOn = false;
 #define VOLUME_MS 1000
 
 Marquee mqTitle, mqArtist;
+Picture picArtist, picTitle, picNew;  // picNew: the one coming in
+uint16_t picGot = 0;                  // bytes of it so far
+uint8_t picLine = 255;                // which line it is for (255 = none coming)
 
 // ---- v7: clock, resting screen, watching the app ----------------------------------------------
 #define HOST_LOST_MS 25000UL          // the app sends a heartbeat every 10 s
@@ -155,6 +162,18 @@ void drawText(int16_t x, int16_t y, const char* s, const FontPair& f) {
   }
 }
 
+#define MARQUEE_GAP 40
+void stepMarquee(Marquee& m, int16_t w) {
+  unsigned long now = millis();
+  if (now - m.holdAt >= 1500 && now - m.lastStep >= 25) {
+    m.lastStep = now;
+    if (++m.offset >= w + MARQUEE_GAP) {
+      m.offset = 0;
+      m.holdAt = now;
+    }
+  }
+}
+
 // One line that scrolls (marquee) when it is wider than the screen.
 void drawLine(int16_t y, const char* s, const FontPair& f, Marquee& m) {
   int16_t w = textWidth(s, f);
@@ -162,17 +181,34 @@ void drawLine(int16_t y, const char* s, const FontPair& f, Marquee& m) {
     drawText(0, y, s, f);
     return;
   }
-  const int16_t gap = 40;
-  unsigned long now = millis();
-  if (now - m.holdAt >= 1500 && now - m.lastStep >= 25) {
-    m.lastStep = now;
-    if (++m.offset >= w + gap) {
-      m.offset = 0;
-      m.holdAt = now;
-    }
-  }
+  stepMarquee(m, w);
   drawText(-m.offset, y, s, f);
-  drawText(-m.offset + w + gap, y, s, f);
+  drawText(-m.offset + w + MARQUEE_GAP, y, s, f);
+}
+
+// The same for a line that came as a picture; y = its top row.
+void drawPicture(int16_t y, const Picture& p, Marquee& m) {
+  bool moves = p.w > 128;
+  if (moves) stepMarquee(m, p.w);
+  uint16_t stride = (p.w + 7) / 8;
+  for (int x = 0; x < 128; x++) {
+    int col = moves ? (x + m.offset) % (p.w + MARQUEE_GAP) : x;
+    if (col >= p.w) continue;
+    const uint8_t* b = p.bits + col / 8;
+    uint8_t bit = 1 << (col & 7);
+    for (int r = 0; r < p.h; r++, b += stride)
+      if (*b & bit) u8g2.drawPixel(x, y + r);
+  }
+}
+
+// y: baseline of the text; a picture of the title is 16 rows from the top, one of the artist 12 from picY.
+void drawTitle(int16_t y, const FontPair& f) {
+  if (picTitle.on) drawPicture(0, picTitle, mqTitle);
+  else if (title[0]) drawLine(y, title, f, mqTitle);
+}
+void drawArtist(int16_t y, const FontPair& f, int16_t picY) {
+  if (picArtist.on) drawPicture(picY, picArtist, mqArtist);
+  else if (artist[0]) drawLine(y, artist, f, mqArtist);
 }
 
 // ---- song progress (v4) ----------------------------------------------------------------------
@@ -210,6 +246,19 @@ int tightStr(int x, int y, const char* s, bool draw) {
   return x - start;
 }
 
+// The widest a time gets during a song of this length, so that the bar next to it keeps still.
+int timeRoom(uint32_t lenS, bool minus, bool hours) {
+  char s[14], d[2] = "0", wide = '0';
+  int most = 0;
+  for (; d[0] <= '9'; d[0]++) {
+    int w = tightStr(0, 0, d, false);
+    if (w > most) most = w, wide = d[0];
+  }
+  fmtTime(s, lenS, minus, hours);
+  for (char* c = s; *c; c++) if (*c >= '0' && *c <= '9') *c = wide;
+  return tightStr(0, 0, s, false);
+}
+
 // Draws title + artist + the chosen progress layout (see the mockups in progress_bar_options.png).
 void drawTrack() {
   uint8_t st = progLen ? cfg.progStyle : 0;
@@ -217,20 +266,20 @@ void drawTrack() {
   switch (st) {
     // Rows used (u8g2 baseline y: capitals y-ascent..y-1, descenders y..): no line may touch the next.
     case 1:  // hairline along the bottom edge: title 0-17, artist 19-28, line 31
-      if (title[0]) drawLine(14, title, FONT_TITLE, mqTitle);
-      if (artist[0]) drawLine(27, artist, FONT_ARTIST_S, mqArtist);
+      drawTitle(14, FONT_TITLE);
+      drawArtist(27, FONT_ARTIST_S, 18);
       u8g2.drawHLine(0, 31, (int)(p * 128));
       break;
     case 2:  // framed 4 px bar: title 0-15, artist 17-26, frame 28-31
-      if (title[0]) drawLine(12, title, FONT_TITLE_S, mqTitle);
-      if (artist[0]) drawLine(25, artist, FONT_ARTIST_S, mqArtist);
+      drawTitle(12, FONT_TITLE_S);
+      drawArtist(25, FONT_ARTIST_S, 16);
       u8g2.drawFrame(0, 28, 128, 4);
       u8g2.drawBox(1, 29, (int)(p * 126), 2);
       break;
     case 3: {  // elapsed / remaining time + seek bar (optionally alternating with the artist)
-      if (title[0]) drawLine(14, title, FONT_TITLE, mqTitle);
-      if ((cfg.progAlt & 1) && artist[0] && (millis() / 4000) % 3 == 0) {  // artist 1/3 of the time
-        drawLine(29, artist, FONT_ARTIST, mqArtist);
+      drawTitle(14, FONT_TITLE);
+      if ((cfg.progAlt & 1) && (artist[0] || picArtist.on) && (millis() / 4000) % 3 == 0) {  // artist 1/3 of the time
+        drawArtist(29, FONT_ARTIST, 19);
         break;
       }
       bool showA = !(cfg.progAlt & 2), showB = !(cfg.progAlt & 4), whole = cfg.progAlt & 8;
@@ -240,10 +289,11 @@ void drawTrack() {
       if (showA) fmtTime(a, nowS, false, hours);
       if (showB) fmtTime(b, whole ? lenS : (lenS > nowS ? lenS - nowS : 0), !whole, hours);
       u8g2.setFont(u8g2_font_helvB10_tn);  // digits 11 px tall: rows 21-31 (baseline 32 = bottom edge)
-      int aw = showA ? tightStr(0, 32, a, false) : 0, bw = showB ? tightStr(0, 32, b, false) : 0;
+      int bw = showB ? tightStr(0, 32, b, false) : 0;
       if (showA) tightStr(0, 32, a, true);
       if (showB) tightStr(128 - bw, 32, b, true);
-      int x0 = showA ? aw + 4 : 1, x1 = showB ? 128 - bw - 4 : 126;
+      int x0 = showA ? timeRoom(lenS, false, hours) + 4 : 1;
+      int x1 = showB ? 128 - (whole ? bw : timeRoom(lenS, true, hours)) - 4 : 126;
       int xp = x0 + (int)(p * (x1 - x0));
       u8g2.drawHLine(x0, 26, x1 - x0);
       u8g2.drawBox(x0, 25, xp - x0 + 1, 3);
@@ -251,14 +301,14 @@ void drawTrack() {
       break;
     }
     case 4:  // dotted track with a solid played part: title 0-17, artist 19-28, track 30-31
-      if (title[0]) drawLine(14, title, FONT_TITLE, mqTitle);
-      if (artist[0]) drawLine(27, artist, FONT_ARTIST_S, mqArtist);
+      drawTitle(14, FONT_TITLE);
+      drawArtist(27, FONT_ARTIST_S, 18);
       for (int x = 0; x < 128; x += 2) u8g2.drawPixel(x, 31);
       u8g2.drawBox(0, 30, (int)(p * 128), 2);
       break;
     default:
-      if (title[0]) drawLine(14, title, FONT_TITLE, mqTitle);
-      if (artist[0]) drawLine(29, artist, FONT_ARTIST, mqArtist);  // rows 18-31 incl. descenders
+      drawTitle(14, FONT_TITLE);
+      drawArtist(29, FONT_ARTIST, 19);  // rows 18-31 incl. descenders
   }
 }
 
@@ -406,6 +456,11 @@ float knobPercent(float raw) {
   hi -= dead;
   float t = (raw - lo) / (mid - lo);  // 0..1 on the first section
   float pct = t <= 1.0f ? 50.0f * t : 50.0f + 50.0f * (raw - mid) / (hi - mid);
+  // v8: a resting place at 50, so the middle is easy to hit; the rest of the way makes up for it
+  const float rest = 1.5f;
+  if (fabsf(pct - 50.0f) <= rest) pct = 50.0f;
+  else if (pct < 50.0f) pct *= 50.0f / (50.0f - rest);
+  else pct = 100.0f - (100.0f - pct) * 50.0f / (50.0f - rest);
   return pct < 0 ? 0 : pct > 100 ? 100 : pct;
 }
 
@@ -610,6 +665,36 @@ void copyText(char* dst, const Cmd& c) {
   if (n == 1 && dst[0] == ' ') dst[0] = 0;
 }
 
+// Part of a picture. Anything out of order drops it; the app sends whole pictures only.
+void takePicture(const Cmd& c) {
+  if (c.len < 8) return;
+  uint8_t line = c.data[1], h = c.data[4];
+  uint16_t w = c.data[2] | c.data[3] << 8, at = c.data[5] | c.data[6] << 8;
+  if (at == 0) {
+    bool ok = line <= 1 && w > 0 && w <= PIC_MAX / 16 * 8 && h > 0 && h <= (line ? 16 : 12);
+    picLine = ok ? line : 255;
+    picNew.w = w;
+    picNew.h = h;
+    picGot = 0;
+  }
+  if (picLine == 255 || line != picLine || w != picNew.w || h != picNew.h || at != picGot) {
+    picLine = 255;
+    return;
+  }
+  uint16_t size = picNew.size(), n = c.len - 7;
+  if (n > size - at) n = size - at;
+  memcpy(picNew.bits + at, c.data + 7, n);
+  picGot += n;
+  if (picGot < size) return;
+  picLine = 255;
+  Picture& p = line ? picTitle : picArtist;
+  if (p.on && p.w == w && p.h == h && !memcmp(p.bits, picNew.bits, size)) return;  // the same again: scroll on
+  p = picNew;
+  p.on = true;
+  (line ? title : artist)[0] = 0;
+  (line ? mqTitle : mqArtist).reset();
+}
+
 void handleCommands() {
   while (qTail != qHead) {
     Cmd& c = cmdQueue[qTail];
@@ -643,10 +728,15 @@ void handleCommands() {
         forceReport = true;
         awaitingAck = false;
         break;
+      case 'I':
+        takePicture(c);
+        break;
       case '2':
+        picArtist.on = false;
         if (strcmp(artist, text)) { strcpy(artist, text); mqArtist.reset(); }
         break;
       case '3':
+        picTitle.on = false;
         if (strcmp(title, text)) { strcpy(title, text); mqTitle.reset(); }
         break;
       case '4':

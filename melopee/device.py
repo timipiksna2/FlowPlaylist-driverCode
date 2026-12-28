@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import struct
 import threading
 import time
 
@@ -100,8 +101,10 @@ class Keyboard:
                 log.info("Keyboard disconnected")
 
     def send(self, cmd: str, text: str, max_chars: int | None = None) -> None:
-        payload = bytes([0, ord(cmd)]) + fit_text(text, max_chars=max_chars)
-        payload = payload.ljust(REPORT_SIZE + 1, b"\0")
+        self._write(cmd.encode() + fit_text(text, max_chars=max_chars))
+
+    def _write(self, data: bytes) -> None:
+        payload = (b"\0" + data).ljust(REPORT_SIZE + 1, b"\0")
         with self._lock:
             if self._dev is None:
                 raise Disconnected()
@@ -118,6 +121,11 @@ class Keyboard:
         # A single space clears a line (an empty string would too, but this matches the original app).
         self.send("2", artist or " ", MAX_DISPLAY_CHARS)
         self.send("3", title or " ", MAX_DISPLAY_CHARS)
+
+    def set_picture(self, title: bool, width: int, rows: int, bits: bytes) -> None:
+        """'I' (firmware v8+): the title or the artist as a picture, in parts (see picture.py)."""
+        for at in range(0, len(bits), 57):
+            self._write(struct.pack("<cBHBH", b"I", title, width, rows, at) + bits[at:at + 57])
 
     def notify(self, text: str) -> None:
         """Pop-up for 2.5 s. Firmware puts the first word on line 1 and the rest on line 2

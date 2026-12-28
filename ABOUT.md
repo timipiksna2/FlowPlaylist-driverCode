@@ -19,8 +19,10 @@ belong to Spotify and its licensors.
 
 ## Privacy
 
-- Melopee has no server, no analytics, no advertising and no cookies. It talks only to Spotify, and only for
+- Melopee has no server, no analytics, no advertising and no cookies. It talks to Spotify, and only for
   what you see and do in it. Nothing is sent to its makers.
+- When you open the Keyboard software window, it asks GitHub for the newest firmware, and downloads it if you
+  update. GitHub sees your IP address then, as with any website, but nothing about you or your Spotify account.
 - From your account it reads your name and picture, what is playing, whether a song is in your Liked Songs, and
   your playlists. It changes only what you ask for: playback, Liked Songs and the playlist you chose.
 - On this PC, in %APPDATA%\Melopee, it keeps your settings (with your Client ID and the playlists you
