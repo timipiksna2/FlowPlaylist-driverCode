@@ -1,0 +1,40 @@
+# About
+
+Melopee is an independent, open-source companion for a small desk keyboard and Spotify. It is not made,
+sponsored or endorsed by Spotify. Song names, covers, playlists and the Spotify logo come from Spotify and
+belong to Spotify and its licensors.
+
+## Terms of use
+
+- By connecting your Spotify account you accept these terms. If you don't, please don't connect it.
+- Melopee is free and comes as it is, without any warranty. No warranty is made on behalf of Spotify either:
+  all implied warranties about Spotify's platform, service and content are excluded, including
+  merchantability, fitness for a purpose and non-infringement.
+- You may change Melopee itself (MIT licence), but not modify or make derivative works of Spotify's platform,
+  service or content, nor decompile, reverse-engineer or disassemble them.
+- The makers of Melopee alone are responsible for it. Spotify and other third parties are not liable for it.
+- Spotify is a third-party beneficiary of these terms and may enforce them.
+- You connect with your own Spotify developer app (its Client ID), so Spotify's Developer Terms apply to you too.
+  Controlling playback needs Spotify Premium.
+
+## Privacy
+
+- Melopee has no server, no analytics, no advertising and no cookies. It talks only to Spotify, and only for
+  what you see and do in it. Nothing is sent to its makers.
+- From your account it reads your name and picture, what is playing, whether a song is in your Liked Songs, and
+  your playlists. It changes only what you ask for: playback, Liked Songs and the playlist you chose.
+- On this PC, in %APPDATA%\Melopee, it keeps your settings (with your Client ID and the playlists you
+  chose), the Spotify login, and a log of connections and errors. Covers and song names are only held in
+  memory. Anyone who can use your Windows account can read that folder.
+- The audio graph and the Music lights listen to what your PC plays. That is measured live and never recorded.
+- Log out deletes the login and the chosen playlists from this PC. You can also remove the app's access at
+  spotify.com/account/apps. To remove everything, quit Melopee and delete the folder above.
+- Questions: open an issue on the project's GitHub page.
+
+## Credits
+
+- The idea, the keyboard and the first software are by KnedlOF: FlowPlaylist and Spotify-keyboard-arduino
+  (MIT licence). Melopee and Pepinot are a new app and firmware that speak the same language.
+- Typeface: Lexend (SIL Open Font License).
+- Made with Python, CustomTkinter, Pillow, Spotipy, pystray, pycaw, SoundCard, hidapi and NumPy. The licences
+  are in the licenses folder of the download, and listed in THIRD_PARTY.md.

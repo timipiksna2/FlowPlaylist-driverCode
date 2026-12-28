@@ -1,0 +1,9 @@
+spotipy>=2.25
+hidapi>=0.14
+pycaw>=20240210
+comtypes>=1.4
+customtkinter>=5.2
+pillow>=10
+pystray>=0.19
+soundcard>=0.4.3
+numpy>=1.26

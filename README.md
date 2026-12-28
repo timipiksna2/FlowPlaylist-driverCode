@@ -1,20 +1,96 @@
-# FlowPlaylist
+# Melopee
 
-Whether it is to stay focused during a busy workday, unwind after a long day, or simply enjoy some background tunes while browsing the web, Spotify is a go-to music platform for millions of people. However, collecting music in playlists can disturb our workflow and spend our valuable time. To address this issue, I have developed a Spotify keyboard that simplifies the process of adding tracks to playlists and controlling music playback. The keyboard communicates with a background program on the computer as an HID device. All keyboard requests are sent directly to the Spotify Web API. My primary objective was to design a user friendly and aesthetically pleasing product, which would enhance the listening experience for Spotify users.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/melopee-on-dark.svg">
+  <img alt="Melopee" src="docs/melopee-on-light.svg" width="360">
+</picture>
 
-![keyboard_smaller_optimized](https://github.com/user-attachments/assets/f13cc91c-5557-4109-a9d2-1ab0796f182c)
+Desk keys for Spotify: a Windows app for a small USB keyboard with six keys, a volume knob, a 128×32 screen and
+a light under every key. The keyboard's firmware is called **Pepinot** and is in this repository too.
 
+![The app's four tabs](docs/app.png)
 
-# How it works?
+> Alpha: it works every day on the author's desk, but expect rough edges.
+> Melopee is an independent project, not made, sponsored or endorsed by Spotify.
 
-A program on a computer gets information from keyboard via HID communication. Based on those it sends requests to Spotify via Web API. 
+## What it does
 
-![shematics](https://github.com/user-attachments/assets/4d966939-096c-4035-8e81-2a61fbe5b9c4)
+- **Keys:** Like, Previous, Play/Pause, Next, add the song to a playlist, and one of your choice (play a playlist,
+  shuffle or repeat). The knob sets Windows' volume or Spotify's.
+- **Screen:** song, artist and progress in five layouts; short messages such as "Liked"; a clock when nothing plays.
+- **Lights:** rainbow, one colour, a colour per key, fireplace, or moving with the music. Effects for key presses and
+  for music starting or pausing.
+- **Rest and night hours:** dims or switches off by itself.
+- Stays in the system tray. The playback keys keep working through Windows when Spotify can't be reached.
 
-# About software
+![The keyboard's screen](docs/screen.png)
 
-You have to upload arduino code to keyboard, which you can get at https://github.com/KnedlOF/Spotify-keyboard-arduino. 
-On computer you will have to setup python script, all the code is uploaded here in this repository. But to make your life simpler I have created instalation package, which does everything for you, get it at https://github.com/KnedlOF/FlowPlaylist-Driver. 
-Instalation package is created in Advanced Installer. You have the project also included in this repository, it is called [Spotify Keyboard_eng.aip](https://github.com/KnedlOF/FlowPlaylist-driverCode/blob/master/Spotify%20Keyboard_eng.aip). 
+## Install
 
-# If you have questions join discord: https://discord.gg/FfVAAgvqkJ
+You need Windows 10 or 11, the keyboard, and for controlling playback **Spotify Premium** (a rule of Spotify's Web API).
+
+1. Download `Melopee-…-windows.zip` from **Releases**, extract the whole folder, and start `Melopee.exe` in it.
+   The program isn't signed, so Windows may say "Windows protected your PC". *More info → Run anyway* starts it.
+   If you'd rather not, run it from source (below).
+2. Make your own free Spotify app. Melopee has no shared one, so nobody else sits between you and Spotify.
+   - Open <https://developer.spotify.com/dashboard> and press *Create app*.
+   - Redirect URI: `http://127.0.0.1:8888/callback`; API: *Web API*.
+   - Copy its **Client ID**. The client secret isn't needed; never share it.
+3. Paste the Client ID into Melopee and press **Connect**.
+
+![First start](docs/connect.png)
+
+The **Guide** button in the app explains every setting. Under *About* are the terms of use and the privacy notes
+(also in [ABOUT.md](ABOUT.md)): no server, no analytics, everything stays on your PC.
+
+## The keyboard
+
+A Seeed XIAO RP2040 with:
+
+| Part | Pin |
+|---|---|
+| Keys (to 3.3 V): Like, Multifunction, Playlist | D1, D2, D3 |
+| Keys: Previous, Play/Pause, Next | D10, D9, D8 |
+| Volume knob (potentiometer) | A0 |
+| Screen: SSD1306 128×32, I²C | SDA D4, SCL D5 |
+| 6 × WS2812-type LEDs, in key order | D7 |
+
+The board and the original idea are KnedlOF's: see
+[Spotify-keyboard-arduino](https://github.com/KnedlOF/Spotify-keyboard-arduino).
+
+### Put Pepinot on it
+
+1. Hold **B** on the XIAO, tap **R**, and let go of **B**. A drive called **RPI-RP2** appears.
+2. Copy `Pepinot.uf2` (in the download) onto it. The keyboard restarts by itself.
+
+Keep a copy of what was on it if you might want it back: in the same mode, `picotool save -a backup.uf2`.
+Afterwards press **Calibrate** next to *Volume knob* in the app.
+
+To build it yourself, with [arduino-cli](https://arduino.github.io/arduino-cli/), the
+[arduino-pico](https://github.com/earlephilhower/arduino-pico) core and the libraries *Adafruit TinyUSB*,
+*Adafruit NeoPixel* and *U8g2*:
+
+```
+arduino-cli compile --fqbn rp2040:rp2040:seeed_xiao_rp2040:usbstack=tinyusb firmware/Pepinot
+```
+
+[PROTOCOL.md](PROTOCOL.md) describes the messages between the app and the keyboard.
+
+## Run from source
+
+With Python 3.12:
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.\start.cmd
+```
+
+To make the `.exe`: `.venv\Scripts\python -m pip install pyinstaller`, then `.venv\Scripts\python tools\build_exe.py`.
+
+## Licence and credits
+
+[MIT](LICENSE). The idea, the keyboard and the first software are by [KnedlOF](https://github.com/KnedlOF); Melopee
+and Pepinot are a new app and firmware that speak the same language. Other people's work in here is listed in
+[THIRD_PARTY.md](THIRD_PARTY.md). Song names, covers and the Spotify logo belong to Spotify and its licensors. The
+pictures on this page show made-up songs.
