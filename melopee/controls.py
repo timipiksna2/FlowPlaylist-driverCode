@@ -84,6 +84,14 @@ class Box(ctk.CTkFrame):
     sit up to a pixel off and leave small bumps on the right side. The corners are pictures and the sides
     lines, so changing its size stays cheap."""
 
+    def _update_dimensions_event(self, event):
+        """To the pixel. customtkinter leaves out changes of less than one of its units: at a scaling of 125 %
+        a line of the inside then stayed visible below the border."""
+        w, h = (self._reverse_widget_scaling(float(v)) for v in (event.width, event.height))  # it cuts whole numbers
+        if (w, h) != (self._current_width, self._current_height):
+            self._current_width, self._current_height = w, h
+            self._draw(no_color_updates=True)
+
     def _draw(self, no_color_updates=False):
         c = self._canvas
         if not c.winfo_exists():
@@ -270,7 +278,7 @@ class SegmentedButton(_Moving):
         """Other options, for all to see: those that go shrink away, new ones grow, the rest glide over."""
         before, edges, at = self._values, self._edges, [e[0] for e in self._at]
         few, many = sorted((before, list(values)), key=len)
-        moving = self._can_move() and bool(at) and self._value in few and [v for v in many if v in few] == few
+        moving = self._can_move() and (bool(at) and self._value in few or not self._value) and [v for v in many if v in few] == few
         self.configure(values=values)
         if not moving or before == self._values or not self._edges:
             return

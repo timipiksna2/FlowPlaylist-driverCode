@@ -9,6 +9,7 @@ import os
 import queue
 import re
 import threading
+import sys
 import time
 import tkinter as tk
 import webbrowser
@@ -21,7 +22,7 @@ from PIL import Image, ImageDraw
 from . import __version__, brand, motion
 from .config import (APP_DIR, DEFAULT_REDIRECT_URI, KEY_NAMES, LED_MODES, MULTI_MODES, MUSIC_STYLES, PROGRESS_STYLES,
                      VOLUME_MODES)
-from . import oled_preview, updater
+from . import appupdate, oled_preview, updater
 from .knob import percent, suggest_middle
 from .controls import Box, Dropdown, RoundButton, SegmentedButton, Switch, still, text_on
 
@@ -31,13 +32,14 @@ GUIDE_SECTIONS = [
         "Melopee uses a small Spotify app of your own, so nobody sits in between. You make it once, for free; "
         "your account needs Spotify Premium.",
         "1. Click developer.spotify.com in the Spotify account card and log in with your Spotify account.",
-        "2. Press Create app. App name and App description can be anything, such as My desk keys (but don't "
-        "start the name with Spot).",
-        "3. Redirect URI: press Copy in the account card, paste it there and add it. It has to be exactly "
+        "2. Press Create app. The three buttons next to Copy for the form in the account card copy what to "
+        "paste there. App name: My desk keys. App description: Shows and controls my music from the small "
+        "keyboard on my desk. Your own words are fine too, but don't start the name with Spot.",
+        "3. Redirect URI: copy it the same way, paste it there and press Add. It has to be exactly "
         f"{DEFAULT_REDIRECT_URI} – localhost doesn't work. If it asks which API you use, choose Web API.",
         "4. Accept Spotify's developer terms and press Save.",
         "5. Copy the Client ID from your new app's page. The client secret isn't needed; never share it.",
-        "6. Paste the Client ID into the account card and press Connect.",
+        "6. Paste the Client ID into the account card (Ctrl+V, or right-click > Paste) and press Connect.",
         "7. Your browser opens: log in if it asks, then press Agree. Back in the app, choose your playlists in "
         "the Buttons tab.",
         "Invalid redirect URI: the address in your Spotify app isn't exactly the one in step 3. Correct it there "
@@ -46,27 +48,27 @@ GUIDE_SECTIONS = [
         "on its page (at most five people).",
     ]),
     ("Keyboard buttons", [
-        "Like (heart): saves the song to Liked Songs. Press it twice within half a second to unlike.",
+        "Like (heart): saves the song to Liked Songs. Press it twice quickly to unlike.",
         "Multifunction: plays your chosen playlist, toggles shuffle or cycles repeat (Buttons tab).",
-        "Playlist: adds the song to the playlist you chose in the Buttons tab.",
+        "Playlist: adds the song to the playlist you chose in the Buttons tab. Only playlists of your own (or "
+        "shared ones you may edit) are listed. Reload, next to it, looks for new ones.",
         "Previous / Play-Pause / Next: playback. If Spotify can't do it (no Premium, offline, no "
         "active device) the app sends a normal media key instead, so these always work.",
-        "Volume knob: Windows volume, Spotify volume or off (Buttons tab). If 50 % isn't in the "
-        "middle of the knob, use Calibrate next to it.",
-        "Key lights: RGB, or Green only for the older keyboard. Its green lights only have the switch on "
-        "the keyboard, so the app then hides the Lights and Effects tabs. Your colours are kept.",
+        "Volume knob: Windows volume, Spotify volume, or Ignore knob (Buttons tab). If 50 % isn't in the "
+        "middle of the knob, use Calibrate in the settings.",
     ]),
     ("Lights", [
         "Modes: Rainbow, Static, Per key, Music, Fireplace or Off.",
         "Static and one-colour Music: pick the colour in the row of dots – it colours every key. "
         "Click a key for its own brightness.",
-        "Per key, Rainbow, Fireplace: click a key for its colour and brightness.",
+        "Per key: click a key for its colour and brightness. In Rainbow and Fireplace a click sets a key's "
+        "brightness; choosing a colour there switches to Per key.",
         "Fireplace: the keys flicker in warm reds and oranges like a fire.",
         "Music: every key pulses with its part of the sound – Like is the bass, Next the treble. "
         "Colours: a rainbow, your per-key colours, or one colour. Works with the window closed.",
         "Right-click a saved colour to remove it.",
         "Lights and screen switch off when the PC sleeps or shuts down; optionally also when the "
-        "screen turns off.",
+        "monitor turns off. If the PC cuts the USB power or puts it to sleep, they go dark in any case.",
         "Rest when nothing plays: after the chosen time without music the lights dim or switch off, "
         "and the keyboard screen can show a clock. Music playing or any key press wakes it up.",
         "Night hours: between the two times the lights dim or switch off – or the screen too. "
@@ -84,29 +86,46 @@ GUIDE_SECTIONS = [
         "Click a key for its brightness in that effect, or 'Keep its own colour': the key then "
         "keeps its normal colour and only its brightness changes (100 % = not at all).",
         "Try shows the effect on the keyboard right away.",
+        "Like key shows liked songs: the Like key has one colour for a song in your Liked Songs and another for "
+        "one that isn't (not while the lights are Off).",
         "Effect brightness sets how bright the flashes are, independent of the normal lights.",
     ]),
     ("Display", [
-        "Accented letters (č š ž) and Cyrillic: keep Automatic unless letters show as gaps. "
+        "Progress bar: how the position in the song is shown (Pepinot v0.4 or newer). With Times + bar you choose "
+        "whether the artist takes turns with it, the time played, and what stands on the right: the time left "
+        "(-2:22), the whole length (3:45) or nothing. The preview shows the keyboard's screen with the song playing now.",
+        "Show what was pressed: short pop-ups for Playing, Paused, Next and Previous. Answers such as Liked or "
+        "Added to playlist always show.",
+        "Accented letters: Show as is, and Cyrillic: Automatic, are right unless letters show as gaps. "
         "Send test text shows what your keyboard can display.",
         "Japanese, Korean, Chinese, Arabic, Greek and other scripts show as well, with Pepinot v0.8 or newer.",
-        "Show what was pressed: short pop-ups like Paused, Next, Liked on the keyboard screen.",
-        "The preview shows the keyboard screen with the song playing now and where it is in the song.",
     ]),
     ("Screen rest", [
         "On the Display tab. Screen off with the PC: when the PC sleeps or shuts down, and if you like also "
-        "when the monitor turns off.",
+        "when the monitor turns off. If the PC puts USB to sleep, the screen goes dark in any case.",
         "Clock when nothing plays: after the chosen time without music the keyboard's screen shows the "
         "time. Music playing or any key press brings the song back.",
         "Screen off at night: between the two times the screen stays dark. Pop-ups for key presses still "
         "show. (The clock and night hours need Pepinot v0.7 or newer.)",
     ]),
-    ("Volume knob calibration", [
-        "Buttons tab > Calibrate: turn the knob fully down, then fully up. The app works out the middle; "
-        "check it, and press Set as 50 % if you want it somewhere else. "
-        "The keyboard stores it, so its own volume bar shows the right number.",
+    ("Settings", [
+        "The gear above the tabs opens them; click it again to go back.",
+        "Keyboard version: RGB lights, or Green lights for the older keyboard. Those only have the switch on the "
+        "keyboard: they aren't wired to its chip, so no app can dim or colour them. The Lights and Effects tabs go "
+        "away then; your colours are kept.",
+        "Calibrate: turn the volume knob fully down, then fully up. The app works out the middle; check it, and "
+        "press Set as 50 % if you want it somewhere else. The keyboard stores it, so its own volume bar shows the "
+        "right number.",
+        f"Keyboard software: puts {brand.FIRMWARE} on the keyboard, or goes back to what was on it. It always saves "
+        "what is on the keyboard first.",
+        "Start with Windows: the app then starts hidden in the tray when you sign in (Task Manager > Startup apps "
+        f"lists it as {brand.SLUG}).",
+        "Animated tray icon: the icon moves with the music.",
+        "New versions of the app: press Look for updates, or click Update to… at the bottom right when it shows. "
+        "Your settings and login stay as they are.",
     ]),
     ("Status", [
+        "The pin at the top right keeps the window in front of all others, until you click it again.",
         "Hover over Keyboard or Spotify at the top for details: firmware, lights, knob, "
         "account, what is playing.",
         "Audio graph: the moving bars under Now Playing. The small graph button in the card's top "
@@ -116,16 +135,16 @@ GUIDE_SECTIONS = [
     ("Running in the background", [
         "Closing the window hides it to the system tray (bottom right, maybe under ^). "
         "Right-click the tray icon > Quit to exit.",
-        "Start with Windows: switch it on in the Display tab. The app then starts hidden in the "
-        f"tray when you sign in (Task Manager > Startup apps lists it as {brand.SLUG}).",
         "When the app isn't running, the keyboard shows the time and 'App not running' and dims its "
-        "lights; after 30 minutes it switches them off. It wakes up as soon as the app is back.",
+        "lights; after 30 minutes lights and screen go off. It wakes up as soon as the app is back "
+        "(Pepinot v0.7 or newer).",
     ]),
     ("If something is wrong", [
+        "Could not like, or keys that act twice: the keyboard's original driver is running as well. Uninstall "
+        "FlowPlaylist in Windows Settings > Apps > Installed apps, then restart the PC.",
         f"Logs: %APPDATA%\\{brand.SLUG}\\app.log (and crash.log after a crash).",
-        "Login problems: Log out, then Connect again with your Client ID.",
-        f"Keyboard software (above the tabs) puts {brand.FIRMWARE} on the keyboard, or goes back to what was on it. "
-        "It always saves what is on the keyboard first.",
+        "Login problems: press Connect in the Spotify account card again (Log out first if it still shows "
+        "your name).",
         "If the keyboard's own software ever freezes, it restarts itself within 8 seconds "
         "(Pepinot v0.7 or newer); the log notes it.",
     ]),
@@ -159,6 +178,10 @@ COVER = 92  # px (logical)
 DRAWER_PAGES = {"guide": "Guide", "changes": "Version changes", **({"about": "About"} if brand.PUBLIC else {})}
 SWATCHES = [brand.ACCENT, "#FFFFFF", "#FF3B30", "#FF9500", "#FFD60A", "#30D5C8", "#0A84FF", "#BF5AF2"]
 DASHBOARD_URL = "https://developer.spotify.com/dashboard"
+PIN, PINNED = "\uE718", "\uE840"  # Segoe Fluent Icons / MDL2
+GEAR = "\uE713"
+FORM_NAME = "My desk keys"  # for Spotify's Create app form; the name must not start with "Spot"
+FORM_ABOUT = "Shows and controls my music from the small keyboard on my desk."
 
 
 def _load_font() -> str:
@@ -185,8 +208,18 @@ def icon_font(size: int = 15) -> ctk.CTkFont:
     return ctk.CTkFont(family=ICON_FAMILY, size=size)
 
 
+KEYS_FAMILY = "Melopee Keys"  # tools/make_icons.py: two signs that Windows' icon font doesn't have
+KEYS_FONT = ctk.FontManager.load_font(str(Path(__file__).resolve().parent / "assets" / "fonts" / "keys.ttf"))
+MULTI_KEY, PLAYLIST_KEY = ("\uE001", "\uE002") if KEYS_FONT else ("\uE945", "\uE710")
+KEY_SIGNS = ("\uEB52", MULTI_KEY, PLAYLIST_KEY, "\uE892", "\uE769", "\uE893")  # as printed on the keys
+
+
+def key_font(sign: str, size: int) -> ctk.CTkFont:
+    return ctk.CTkFont(family=KEYS_FAMILY if KEYS_FONT and sign in (MULTI_KEY, PLAYLIST_KEY) else ICON_FAMILY, size=size)
+
+
 ICONS = {  # Segoe Fluent Icons / MDL2 code points
-    "like": "", "add": "", "multi": "", "play": "",
+    "like": "", "play": "",
     "volume": "",
 }
 
@@ -280,11 +313,18 @@ def fade(win, showing: bool = True, seconds: float = 0.13, done=None) -> None:
     """A popup fades in (made with -alpha 0) or out."""
     t0 = time.perf_counter()
     motion.fine_timer_for(win.master, seconds)
+    try:
+        first = float(win.attributes("-alpha"))
+    except tk.TclError:  # already gone (Alt+F4)
+        return
+    token = win._fade = object()
 
     def step() -> None:
+        if win._fade is not token:  # closed while it was still coming in: only the newest one goes on
+            return
         t = min(1.0, (time.perf_counter() - t0) / seconds) if motion.animations_on() else 1.0
         try:
-            win.attributes("-alpha", t if showing else 1 - t)
+            win.attributes("-alpha", t if showing else first * (1 - t))
         except tk.TclError:  # closed meanwhile
             return
         if t < 1:
@@ -304,6 +344,7 @@ def place_over(win, root, width: int, height: int) -> None:
     left, top, right, bottom = motion.work_area(_top(root))
     x, y = max(left, min(x, right - width * sc)), max(top, min(y, bottom - height * sc))
     win.geometry(f"{width}x{height}+{int(x)}+{int(y)}")
+    win.attributes("-topmost", root.attributes("-topmost"))  # or it would open behind a pinned window
 
 
 def dim_preview(col: str, pct) -> str:
@@ -328,10 +369,11 @@ BARS_S = 1 / 60  # the audio graph's frame time
 LOCKUP_H = 52  # the logo with the name, at the top of the window
 TRAY_S = 0.12  # ... and the tray icon's
 GRAPH_SLIDE_S = 0.28  # opening / closing the audio graph
-KEY_LIGHTS = {True: "RGB", False: "Green only"}
+KEY_LIGHTS = {True: "RGB lights", False: "Green lights"}
 GUIDE_TAB = {"Keyboard buttons": "Buttons", "Lights": "Lights", "Effects": "Effects", "Display": "Display",
-             "Screen rest": "Display", "Volume knob calibration": "Buttons"}  # Guide section -> the tab a click on it opens
-TAB_GUIDE = {"Buttons": "Keyboard buttons", "Lights": "Lights", "Effects": "Effects", "Display": "Display"}
+             "Screen rest": "Display", "Settings": "Settings"}  # Guide section -> the tab a click on it opens
+TAB_GUIDE = {"Buttons": "Keyboard buttons", "Lights": "Lights", "Effects": "Effects", "Display": "Display",
+             "Settings": "Settings"}
 FX_SCOPE_LABELS = {"none": "Off", "key": "Play/Pause key", "all": "All keys"}
 PRESS_SCOPE_LABELS = {"none": "Off", "key": "Pressed key", "all": "All keys"}
 FX_WAVE = {"reactive_color": "reactive_wave", "play_color": "play_wave", "pause_color": "pause_wave"}  # music starts / pauses
@@ -346,7 +388,8 @@ def guide_sections(rgb: bool) -> list:
     if rgb:
         return sections
     green = (("firmware, lights, knob", "firmware, knob"), ("tray icon or Music lights need it", "tray icon needs it"),
-             (" and dims its lights; after 30 minutes it switches them off. It wakes", ". It wakes"))
+             (" and dims its lights; after 30 minutes lights and screen go off. It wakes",
+              "; after 30 minutes the screen goes off. It wakes"))
     out = []
     for title, items in sections:
         for old, new in green:
@@ -407,13 +450,14 @@ class Tooltip:
 
     def _show(self) -> None:
         self._show_job = None
-        if not self.text_fn():
+        text = self.text_fn()
+        if not text:
             return
         t = self.tip = tk.Toplevel(self.widget)
         t.overrideredirect(True)
         t.attributes("-topmost", True, "-alpha", 0.0)
         t.configure(bg=C["outline"])
-        self.lbl = tk.Label(t, text=self.text_fn(), justify="left", bg=C["drop"], fg="#E6E6E6",
+        self.lbl = tk.Label(t, text=text, justify="left", bg=C["drop"], fg="#E6E6E6",
                             font=(FAMILY, 10), padx=12, pady=8)
         edge = 0 if motion.soft_corners(t, C["outline"]) else 1
         self.lbl.pack(padx=edge, pady=edge)
@@ -430,7 +474,11 @@ class Tooltip:
 
     def _refresh(self) -> None:
         if self.tip is not None:
-            self.lbl.configure(text=self.text_fn())
+            text = self.text_fn()
+            if not text:  # nothing to say about the next song
+                self.hide()
+                return
+            self.lbl.configure(text=text)
             self._refresh_job = self.widget.after(500, self._refresh)
 
     def hide(self) -> None:
@@ -462,13 +510,9 @@ class DocView(ctk.CTkFrame):
                                     button_hover_color=C["drop_hover"], fg_color=C["bg"])
         self.bar.grid(row=0, column=1, sticky="ns")
         self.canvas.configure(yscrollcommand=self.bar.set)
-        sc = ctk.ScalingTracker.get_widget_scaling(self)
-        self.sc = sc
-        px = lambda n: -round(n * sc)  # noqa: E731  (negative = pixels, like customtkinter's fonts)
-        self.f_head, self.f_title, self.f_text = (FAMILY, px(18), "bold"), (FAMILY, px(15), "bold"), \
-            (FAMILY, px(13))
         self._doc = None
         self._width = 0
+        self.rescale()
         self.sections: dict[str, tuple[int, int, float]] = {}  # title -> (card item, title item, top y)
         self._target: float | None = None
         self._job = None
@@ -479,6 +523,15 @@ class DocView(ctk.CTkFrame):
         self.links: dict[str, str] = {}  # section title -> tab; clicking such a section calls on_link
         self.on_link = None
         self.canvas.bind("<Configure>", self._resized)
+
+    def rescale(self) -> None:
+        """Also when the window has moved to a screen with another scale."""
+        sc = self.sc = ctk.ScalingTracker.get_widget_scaling(self)
+        px = lambda n: -round(n * sc)  # noqa: E731  (negative = pixels, like customtkinter's fonts)
+        self.f_head, self.f_title, self.f_text = (FAMILY, px(18), "bold"), (FAMILY, px(15), "bold"), \
+            (FAMILY, px(13))
+        self._width = 0
+        self._resized()
 
     def show(self, heading: str, sections) -> None:
         self._doc = (heading, sections)
@@ -550,9 +603,13 @@ class DocView(ctk.CTkFrame):
             self.canvas.itemconfigure(ti, fill=C["green"] if on else C["text"])
             self.canvas.itemconfigure(box, outline=brand.ACCENT_DIM if on else C["border"])
 
-    def glide_to(self, title: str | None) -> None:
+    def glide_to(self, title: str | None, now: bool = False) -> None:
         if not self.sections:
             self._pending = title
+        elif title in self.sections and now:
+            self._stop()
+            y = max(0.0, min(self._max_y(), self.sections[title][2] - 6 * self.sc))
+            self.canvas.yview_moveto(y / max(1.0, self._content_h()))
         elif title in self.sections:
             self._target = max(0.0, min(self._max_y(), self.sections[title][2] - 6 * self.sc))
             self._glide()
@@ -705,7 +762,7 @@ def _pill_image(w: int, h: int, border: str, fill: str | None, line: int) -> Ima
 
 
 class PillButton(ctk.CTkLabel):
-    """Outlined, round-ended button (Guide, Log out, Copy, Reload playlists ...).
+    """Outlined, round-ended button (Guide, Log out, Copy, Reload ...).
 
     Drawn as one anti-aliased image so every pill has the same even 1 px outline: CTkButton draws
     the round ends visibly thicker than the straight top and bottom, differently at each height."""
@@ -800,6 +857,12 @@ def _no_full_repaint(*widgets) -> None:
         log.warning("Full repaints stay on", exc_info=True)
 
 
+def no_wheel(slider: ctk.CTkSlider) -> ctk.CTkSlider:
+    """The wheel moved a slider the mouse just happened to be over, even a disabled one, and that wasn't saved."""
+    slider._canvas.unbind("<MouseWheel>")
+    return slider
+
+
 def option_menu(master, command) -> Dropdown:
     return Dropdown(master, values=["-"], command=command, width=240, height=32, font=font(13), colors={
         "field": C["field"], "field_hover": C["field_hover"], "text": C["text"], "disabled": C["disabled"],
@@ -820,11 +883,17 @@ class App:
         self._play_map: dict[str, dict] = {}
         self._shown: dict = {}  # widget -> what _set() gave it last
         self._logged_in: bool | None = None
+        self._account_known: bool | None = None  # its card shows the login, not the form
         self._art_url: str | None = "-"
         self._art_cache: dict[str, ctk.CTkImage] = {}
         self._msg_job = None
         self._login_stop: threading.Event | None = None  # set it to stop waiting for the browser
         self._loading_playlists = False
+        self._playlists_loaded = False
+        self._playlists_job = None
+        self._dialog = None  # Calibrate, Keyboard software, ...
+        self._tick_error = ""
+        self._scale = ctk.ScalingTracker.get_widget_scaling(root)
         self.tray: Tray | None = None
 
         root.title(brand.NAME)
@@ -835,13 +904,15 @@ class App:
         self._stage = motion.Stage(root)  # pages slide and fade in here
         wrap = self._wrap = ctk.CTkFrame(root, fg_color="transparent")
         wrap.grid(padx=20, pady=(18, 14), sticky="nsew")
+        self.release: appupdate.Release | None = None  # a newer version of the app
+        self._release_look = None    # the look for it that is going on
         self.updating = False        # the keyboard's software is being saved or replaced
         self._drawer = None          # Guide / Version changes panel, built on first open
         self._drawer_open = False
         self._drawer_page_name = "guide"
         self._slide_job = None
         # grid minsize is in raw pixels (not scaled by customtkinter), so scale it for high-DPI screens
-        wrap.grid_columnconfigure(0, weight=1, minsize=round(470 * ctk.ScalingTracker.get_widget_scaling(root)))
+        wrap.grid_columnconfigure(0, weight=1, minsize=round(470 * self._scale))
 
         self._build_header(wrap).grid(row=0, column=0, sticky="ew", pady=(0, 14))
         self._build_now_playing(wrap).grid(row=1, column=0, sticky="ew", pady=(0, 12))
@@ -857,7 +928,7 @@ class App:
         self.ver_lbl = ctk.CTkLabel(foot, text=f"v{__version__}", font=font(11), text_color=C["muted"], height=20)
         self.ver_lbl.grid(row=0, column=1, sticky="e")
         self.ver_lbl.configure(cursor="hand2")
-        self.ver_lbl.bind("<Button-1>", lambda e: self.toggle_changes())
+        self.ver_lbl.bind("<Button-1>", lambda e: self.app_update() if self.release else self.toggle_changes())
         root.bind("<Escape>", lambda e: self._drawer_close() if self._drawer_open else None)
         root.bind("<MouseWheel>", self._drawer_wheel)
         wrap.bind("<Configure>", lambda e: self._drawer_follow_soon(), add=True)
@@ -870,6 +941,8 @@ class App:
         self._focus_job = None
         self._meter = None
         self._tray_frame_at = self._bars_at = 0.0
+        self._told_old_driver = False
+        self._ask_kind = False  # which keyboard it is: True once the window is there, None once asked
         self._fine = False  # the graph is running and needs the fine timer
         self._tray_animating = False
         self._fill_playlists()
@@ -877,6 +950,9 @@ class App:
         self._animate()
         _no_full_repaint(self.root, self.viz)
         self.load_playlists(quiet=True)
+        self.root.after(1500, self._after_update)
+        self.root.after(50, lambda: self.root.after(700, lambda: setattr(self, "_ask_kind", True)))  # 700 ms after it runs
+        self.root.after(15_000, self._daily_look)
         if self.cfg.guide_open:  # it was open last time: open it again, without the slide
             self.root.after(500, lambda: self._drawer_show("guide", animate=False))
 
@@ -920,11 +996,38 @@ class App:
         self.pill_sp.grid(row=0, column=1)
         self.guide_btn = ghost_button(pills, "Guide", self.toggle_guide)
         self.guide_btn.grid(row=0, column=2, padx=(6, 0))
+        self.pin_btn = ghost_button(pills, PIN, self.toggle_pin, width=PILL_H, font_=icon_font(13))
+        self.pin_btn.grid(row=0, column=3, padx=(6, 0))
+        self._pin_show()
+        Tooltip(self.pin_btn, lambda: ("Always in front – click to unpin" if self.cfg.on_top
+                                       else "Keep the window in front of all others"))
         self.pill_kb.set(C["muted"], "Keyboard")
         self.pill_sp.set(C["muted"], "Spotify")
         Tooltip(self.pill_kb, self._kb_info)
         Tooltip(self.pill_sp, self._sp_info)
         return f
+
+    def _pin_show(self) -> None:
+        on = self.cfg.on_top
+        self.pin_btn.configure(text=PINNED if on else PIN, text_color=C["green"] if on else C["muted"],
+                               border_color=brand.ACCENT_DIM if on else PILL_BORDER)
+        self._topmost(on)
+
+    def _topmost(self, on: bool) -> None:
+        """For the window and what is open in front of it: alone, it would cover its own dialogs, and those that
+        hold the mouse then make the app look frozen."""
+        self.root.attributes("-topmost", on)
+        for w in self.root.winfo_children():
+            if isinstance(w, ctk.CTkToplevel):
+                if not w.overrideredirect():  # the colour popup always is
+                    w.attributes("-topmost", on)
+                w.lift()
+
+    def toggle_pin(self) -> None:
+        self.cfg.on_top = not self.cfg.on_top
+        self._apply()
+        self._pin_show()
+        self.say("The window stays in front." if self.cfg.on_top else "The window no longer stays in front.")
 
     def _kb_info(self) -> str:
         s, c = self.service.status, self.cfg
@@ -932,8 +1035,11 @@ class App:
             return ("Keyboard not found\n"
                     "Plug it in with a USB data cable;\nthe app looks for it every 2 seconds.")
         fw = s.get("fw") or 0
-        lines = ["Keyboard connected",
-                 "Firmware: " + (f"{brand.FIRMWARE} {updater.version_name(fw)}" if fw else "original (one colour for all keys)" if c.rgb else "original")]
+        lines = ["Keyboard connected"]
+        if s.get("old_driver"):
+            lines.append("The original driver is running too:\nuninstall FlowPlaylist in Windows Settings > Apps")
+        lines.append("Firmware: " + (f"{brand.FIRMWARE} {updater.version_name(fw)}" if fw else
+                                     "original (one colour for all keys)" if c.rgb else "original"))
         lines.append("Lights: green only" if not c.rgb else f"Lights: {LED_MODES.get(c.led_mode, c.led_mode)}"
                      + ("" if c.led_mode == "off" else f", {c.led_brightness}%"))
         if getattr(self.service, "_dark", False):
@@ -943,7 +1049,7 @@ class App:
         knob = s.get("knob")
         if knob is not None:
             lines.append(f"Volume knob: {knob}%  ({VOLUME_MODES.get(c.volume_mode, '')})")
-        lines.append(f"Screen: {PROGRESS_STYLES.get(c.progress_style, '')}")
+        lines.append(f"Progress bar: {PROGRESS_STYLES.get(c.progress_style, '')}")
         st = s.get("kb_stats")
         if fw >= 6:
             self.service.refresh_stats()  # the keyboard sends fresh numbers about once a second
@@ -990,7 +1096,10 @@ class App:
         if not s["user"]:
             return {
                 "No Client ID": "Spotify is not set up\nPaste your Client ID below and press Connect.",
-                "Not set up": "Spotify is not set up\nPaste your Client ID below and press Connect.",
+                "Not set up": ("Connecting to Spotify" if c.client_id else
+                               "Spotify is not set up\nPaste your Client ID below and press Connect."),
+                "Refused": "Spotify refuses the login\nIs this account under User Management in your Spotify app, and does "
+                           "the app's owner have Premium? Then press Connect.",
                 "Not logged in": "Not logged in\nPress Connect to log in to Spotify.",
                 "Login expired": "Login expired\nPress Connect to log in again.",
                 "Offline": "Spotify can't be reached\nCheck the internet connection; the app keeps retrying.",
@@ -1047,9 +1156,10 @@ class App:
         self.np_artist.grid(row=2, column=1, sticky="nw", padx=(0, 16), pady=(0, 6))
         self._np_links: dict = {}
         self._np_artist_key = None
+        self._artists_cut = False
         for w in (self.np_title, self.np_artist):  # the whole names when they don't fit
-            Tooltip(w, lambda: "\n".join(self._np_full) if any(
-                fit(t, f, SONG_W) != t for t, f in zip(self._np_full, (self.f_title, self.f_artist))) else "")
+            Tooltip(w, lambda: "\n".join(self._np_full) if self._artists_cut or fit(
+                self._np_full[0], self.f_title, SONG_W) != self._np_full[0] else "")
         if brand.PUBLIC:  # song names and covers must be shown with Spotify's logo (at least 70 px wide)
             logo_img = Image.open(Path(__file__).resolve().parent / "assets" / "spotify_logo.png")
             w = 74
@@ -1068,13 +1178,16 @@ class App:
         out = self.acc_out = ctk.CTkFrame(f, fg_color="transparent")
         out.grid_columnconfigure(0, weight=1)
         hint = ctk.CTkFrame(out, fg_color="transparent")
-        hint.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        hint.grid(row=0, column=0, sticky="w", pady=(0, 8))
         ctk.CTkLabel(hint, text="Paste the Client ID of your app from", font=font(12), text_color=C["sub"],
                      height=18).grid(row=0, column=0)
         link = ctk.CTkLabel(hint, text="developer.spotify.com", font=font(12), text_color=C["green"],
                             height=18, cursor="hand2")
         link.grid(row=0, column=1, padx=(4, 0))
         link.bind("<Button-1>", lambda e: webbrowser.open(DASHBOARD_URL))
+        steps = ctk.CTkLabel(out, text="Step by step", font=font(12), text_color=C["green"], height=18, cursor="hand2")
+        steps.grid(row=0, column=1, sticky="e", pady=(0, 8))
+        steps.bind("<Button-1>", lambda e: self.connect_guide())
 
         self.client_entry = ctk.CTkEntry(out, placeholder_text="Client ID", height=38, corner_radius=8,
                                          fg_color=C["field"], border_color=C["outline"], border_width=1,
@@ -1082,6 +1195,7 @@ class App:
         self.client_entry.grid(row=1, column=0, sticky="ew", padx=(0, 10))
         if self.cfg.client_id:
             self.client_entry.insert(0, self.cfg.client_id)
+        self.client_entry.bind("<Button-3>", self._entry_menu)
         self.btn_login = ctk.CTkButton(out, text="Connect", command=self.login, width=116, height=38,
                                        corner_radius=19, fg_color=C["green"], hover_color=C["green_hover"],
                                        text_color="#000000", text_color_disabled=brand.ACCENT_OFF, font=font(14, True))
@@ -1089,12 +1203,14 @@ class App:
 
         redir = ctk.CTkFrame(out, fg_color="transparent")
         redir.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
-        redir.grid_columnconfigure(1, weight=1)
-        ctk.CTkLabel(redir, text="Redirect URI", font=font(12), text_color=C["muted"], height=24).grid(
-            row=0, column=0, padx=(0, 8))
-        ctk.CTkLabel(redir, text=self.cfg.redirect_uri, font=ctk.CTkFont(family="Consolas", size=12),
-                     text_color=C["sub"], height=24).grid(row=0, column=1, sticky="w")
-        ghost_button(redir, "Copy", self.copy_redirect).grid(row=0, column=2)
+        redir.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(redir, text="Copy for the form", font=font(12), text_color=C["muted"], height=24).grid(
+            row=0, column=0, sticky="w")
+        for col, (name, text) in enumerate((("App name", FORM_NAME), ("App description", FORM_ABOUT),
+                                            ("Redirect URI", self.cfg.redirect_uri)), 1):
+            b = ghost_button(redir, name, lambda n=name, t=text: self.copy_text(n, t))
+            b.grid(row=0, column=col, padx=(8, 0))
+            Tooltip(b, lambda t=text: t)
         if brand.PUBLIC:
             terms = ctk.CTkFrame(out, fg_color="transparent")
             terms.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -1117,8 +1233,8 @@ class App:
         self.avatar_frame = av
         self.avatar_pic = ctk.CTkLabel(inn, text="", width=40, height=40)
         self._avatar_url: str | None = None
-        ctk.CTkLabel(inn, text="Connected as", font=font(11), text_color=C["muted"], anchor="w", height=16).grid(
-            row=0, column=1, sticky="sw")
+        self.user_cap = ctk.CTkLabel(inn, text="", font=font(11), text_color=C["muted"], anchor="w", height=16)
+        self.user_cap.grid(row=0, column=1, sticky="sw")
         self.f_user = font(15, True)
         self.user_lbl = ctk.CTkLabel(inn, text="", font=self.f_user, text_color=C["text"], anchor="w", height=22)
         self.user_lbl.grid(row=1, column=1, sticky="nw")
@@ -1127,8 +1243,9 @@ class App:
 
     def _build_keyboard(self, master) -> ctk.CTkFrame:
         f = card(master, "Keyboard")
-        ghost_button(f, "Keyboard software", self.keyboard_software).grid(
-            row=0, column=2, sticky="e", padx=18, pady=(14, 6))
+        self.gear_btn = ghost_button(f, GEAR, self.toggle_settings, width=PILL_H, font_=icon_font(13))
+        self.gear_btn.grid(row=0, column=2, sticky="e", padx=18, pady=(14, 6))
+        Tooltip(self.gear_btn, lambda: "Back to the tabs" if self._tab_now == "Settings" else "Settings")
         self.tabs = SegmentedButton(
             f, values=self._tab_names(), command=self._switch_tab, height=38,
             font=font(15), corner_radius=10,
@@ -1147,14 +1264,15 @@ class App:
         self.tab_display = self._build_display_tab(host)
         self._refresh_rest()
         self.tab_effects = self._build_effects_tab(host)
+        self.tab_settings = self._build_settings(host)
         self._tabs = {"Buttons": self.tab_buttons, "Lights": self.tab_lights, "Effects": self.tab_effects,
-                      "Display": self.tab_display}
+                      "Display": self.tab_display, "Settings": self.tab_settings}
         # All tabs share one grid cell and are simply raised: switching is instant and the window
         # keeps its size (the cell is as tall as the tallest tab).
         for t in self._tabs.values():
             t.grid(row=0, column=0, sticky="nsew")
         self.tab_buttons.tkraise()
-        self._tab_host, self._tab_now = host, "Buttons"
+        self._tab_host, self._tab_now, self._tab_back = host, "Buttons", "Buttons"
         return f
 
     def _tab_names(self) -> list[str]:
@@ -1163,14 +1281,20 @@ class App:
     def _pick_key_lights(self, label: str) -> None:
         """RGB, or the older keyboard with green lights that nothing but its own switch can change."""
         rgb = next(k for k, t in KEY_LIGHTS.items() if t == label)
+        if not self.cfg.kind_chosen:
+            self.cfg.kind_chosen = True
+            self.cfg.save()
         if rgb == self.cfg.rgb:
             return
         self.cfg.rgb = rgb
+        self.m_lights.set(label)
         self.cfg.save()
         self.service.config = self.cfg.copy()
         self._refresh_rest()
         self._rest_box_show()
         self.tabs.change_values(self._tab_names())
+        if self._tab_back not in self._tab_names():
+            self._tab_back = "Buttons"
         if hasattr(self, "_drawer_pages"):
             page = self._drawer_pages["guide"]
 
@@ -1179,7 +1303,7 @@ class App:
 
             if self._drawer_open and self._drawer_page_name == "guide":
                 self._stage.fade(page, rewrite)
-                self._guide_focus(self.tabs.get())
+                self._guide_focus(self._tab_now)
             else:
                 rewrite()
         self.say("Saved." if rgb else "Saved. The lights only have the switch on the keyboard.")
@@ -1188,6 +1312,11 @@ class App:
         """The pages slide past, like swiping on a phone, in the direction the highlight moves."""
         old, self._tab_now = self._tab_now, name
         if name != old:
+            on = name == "Settings"
+            self.gear_btn.configure(text_color=C["green"] if on else C["sub"],
+                                    border_color=C["green"] if on else PILL_BORDER)
+            if on:
+                self._tab_back = old
             order = list(self._tabs)
 
             def change() -> None:
@@ -1200,6 +1329,14 @@ class App:
             if self._focus_job:
                 self.root.after_cancel(self._focus_job)
             self._focus_job = self.root.after(40, self._guide_follow, name)  # let the tab draw first
+
+    def _go_tab(self, name: str) -> None:
+        self.tabs.set(name if name != "Settings" else "")  # the settings aren't one of the tabs
+        self._switch_tab(name)
+
+    def toggle_settings(self) -> None:
+        self._close_popup()
+        self._go_tab(self._tab_back if self._tab_now == "Settings" else "Settings")
 
     def _push(self, area, change, side: int, back: str) -> None:
         self._stage.push(area, change, side, ctk.ScalingTracker.get_window_scaling(self.root), back)
@@ -1243,10 +1380,10 @@ class App:
         self.m_vol.set(VOLUME_MODES[self.cfg.volume_mode])
 
         rows = [  # in the keyboard's order: (key for the live press highlight, icon, label, widget or text)
-            ("like", ICONS["like"], "Like", "Saves to Liked Songs"),
-            ("multi", ICONS["multi"], "Multifunction", self.m_multi),
+            ("like", ICONS["like"], "Like", "Saves to Liked Songs, twice to unlike"),
+            ("multi", MULTI_KEY, "Multifunction", self.m_multi),
             (None, ICONS["play"], "Playlist to play", self.m_play),
-            ("playlist", ICONS["add"], "Playlist", self.m_add),
+            ("playlist", PLAYLIST_KEY, "Playlist", self.m_add),
             ("previous", "", "Previous", "Previous song"),
             ("pause", "", "Play/Pause", "Play or pause"),
             ("next", "", "Next", "Next song"),
@@ -1255,7 +1392,7 @@ class App:
         self._play_row: list = []
         self._rows: dict = {}
         for i, (key, icon, name, what) in enumerate(rows):
-            ic = ctk.CTkLabel(f, text=icon, font=icon_font(15), text_color=C["green"], width=22, height=32)
+            ic = ctk.CTkLabel(f, text=icon, font=key_font(icon, 15), text_color=C["green"], width=22, height=32)
             ic.grid(row=i, column=0, padx=(18, 10), pady=4)
             lb = ctk.CTkLabel(f, text=name, font=self.f_row, text_color=C["text"], anchor="w", height=32)
             lb.grid(row=i, column=1, sticky="w", pady=4)
@@ -1271,17 +1408,63 @@ class App:
                 ic.configure(text_color=C["muted"], font=icon_font(12))
                 lb.configure(text_color=C["sub"])
                 self._play_row = [ic, lb, w]
-        ghost_button(f, "Calibrate", self.calibrate_knob).grid(row=len(rows) - 1, column=1, sticky="e")
-        ctk.CTkLabel(f, text="\uE706", font=icon_font(15), text_color=C["green"], width=22, height=32).grid(
-            row=len(rows), column=0, padx=(18, 10), pady=4)
-        ctk.CTkLabel(f, text="Key lights", font=self.f_row, text_color=C["text"], anchor="w", height=32).grid(
-            row=len(rows), column=1, sticky="w", pady=4)
+        reload = ghost_button(f, "Reload", self.load_playlists)
+        reload.grid(row=3, column=1, sticky="e")
+        Tooltip(reload, lambda: "Look for new playlists on Spotify")
+        return f
+
+    def _build_settings(self, master) -> ctk.CTkFrame:
+        """Behind the gear: what is set once, for the keyboard and for the app."""
+        f = ctk.CTkFrame(master, fg_color="transparent")
+        f.grid_columnconfigure(1, weight=1)
+
+        def caption(row: int, text: str, top: int) -> None:
+            ctk.CTkLabel(f, text=text, font=font(11, True), text_color=C["muted"], anchor="w", height=18).grid(
+                row=row, column=0, columnspan=3, sticky="w", padx=18, pady=(top, 2))
+
+        def line(row: int, text: str, widget, right: int = 18) -> ctk.CTkLabel:
+            """A name, a grey note that _refresh fills in, and what it is set with."""
+            ctk.CTkLabel(f, text=text, font=font(13), text_color=C["text"], anchor="w", height=32).grid(
+                row=row, column=0, sticky="w", padx=(18, 10), pady=4)
+            note = ctk.CTkLabel(f, text="", font=font(12), text_color=C["muted"], anchor="e", height=32)
+            note.grid(row=row, column=1, sticky="e", padx=(0, 2), pady=4)
+            widget.grid(row=row, column=2, sticky="e", padx=(10, right), pady=4)
+            return note
+
+        def switch(on: bool, command) -> Switch:
+            sw = Switch(f, text="", width=46, progress_color=C["green"], button_color="#FFFFFF",
+                        button_hover_color="#E6E6E6", fg_color=C["field_hover"], command=command)
+            if on:
+                sw.select()
+            return sw
+
+        caption(0, "KEYBOARD", 6)
         self.m_lights = option_menu(f, self._pick_key_lights)
-        self.m_lights.configure(values=list(KEY_LIGHTS.values()))
+        self.m_lights.configure(values=list(KEY_LIGHTS.values()), width=150)
         self.m_lights.set(KEY_LIGHTS[self.cfg.rgb])
-        self.m_lights.grid(row=len(rows), column=2, sticky="e", padx=(8, 18), pady=4)
-        ghost_button(f, "Reload playlists", self.load_playlists).grid(
-            row=len(rows) + 1, column=2, sticky="e", padx=18, pady=(4, 11))
+        line(1, "Keyboard version", self.m_lights)
+        self.set_knob = line(2, "Volume knob", ghost_button(f, "Calibrate", self.calibrate_knob))
+        self.set_fw = line(3, "Keyboard software", ghost_button(f, "Update or restore", self.keyboard_software))
+
+        ctk.CTkFrame(f, height=1, fg_color=C["border"]).grid(row=4, column=0, columnspan=3, sticky="ew",
+                                                             padx=18, pady=(8, 4))
+        caption(5, "APP", 4)
+        self.sw_autostart = switch(False, self._toggle_autostart)
+        try:
+            from . import autostart
+            if autostart.is_enabled():
+                self.sw_autostart.select()
+        except Exception:  # noqa: BLE001
+            self.sw_autostart.configure(state="disabled")
+        line(6, "Start with Windows", self.sw_autostart, 6)
+        self.sw_tray = switch(self.cfg.tray_animation, self._toggle_tray_anim)
+        line(7, "Animated tray icon", self.sw_tray, 6)
+        self.sw_updates = switch(self.cfg.update_check, self._toggle_update_check)
+        if appupdate.home():  # a copy that runs from its source can't update itself
+            line(8, "Look for updates once a day", self.sw_updates, 6)
+        self.btn_updates = ghost_button(f, "Look for updates", self.app_update)
+        self.set_ver = line(9, f"{brand.NAME} version", self.btn_updates)
+        self.set_ver.configure(text=f"v{__version__}")
         return f
 
     def _swatch_row(self, master, current_fn, on_pick) -> ctk.CTkFrame:
@@ -1563,10 +1746,9 @@ class App:
         self.fx_note.grid(row=0, column=0)
         keys = ctk.CTkFrame(f, fg_color="transparent")
         keys.grid(row=4, column=0, columnspan=3, pady=(6, 0))
-        icons = [ICONS["like"], ICONS["multi"], ICONS["add"], "\uE892", "\uE769", "\uE893"]
         self._fx_btns = []
-        for i, ic in enumerate(icons):
-            b = RoundButton(keys, text=ic, font=icon_font(18), width=56, height=46, corner_radius=10,
+        for i, ic in enumerate(KEY_SIGNS):
+            b = RoundButton(keys, text=ic, font=key_font(ic, 18), width=56, height=46, corner_radius=10,
                               border_width=3, command=lambda i=i: self._fx_key_clicked(i))
             b.grid(row=0, column=i, padx=4)
             self._fx_btns.append(b)
@@ -1598,7 +1780,7 @@ class App:
                                        command=self._on_fx_brightness, button_color=C["green"],
                                        button_hover_color=C["green_hover"], progress_color=C["green"],
                                        fg_color=C["field_hover"])
-        self.fx_bright.set(self.cfg.fx_brightness)
+        no_wheel(self.fx_bright).set(self.cfg.fx_brightness)
         self.fx_bright.bind("<ButtonRelease-1>", lambda e: self._fx_brightness_done())
         self.fx_bright.grid(row=0, column=0)
         self.fx_bright_lbl = ctk.CTkLabel(br, text=f"{self.cfg.fx_brightness}%", font=font(13),
@@ -1623,8 +1805,15 @@ class App:
         return chip
 
     def _try_fx(self, kind: str) -> None:
-        if self.service.status.get("fw", 0) < 2:
-            self.say("Effects need Pepinot: Keyboard software, above the tabs, installs it.", C["amber"])
+        c = self.cfg
+        off = {"reactive": not c.reactive_keys, "play": c.play_effect == "none", "pause": c.pause_effect == "none"}
+        if not self.service.status["keyboard"]:
+            self.say("Keyboard not connected.", C["amber"])
+            return
+        if self._needs(2, "Effects need Pepinot: install it in the settings, Keyboard software."):
+            return
+        if off[kind]:
+            self.say("This effect is off. Choose which keys show it first.", C["amber"])
             return
         self.service.try_effect(kind)
         self.say({"reactive": "Showing a few key presses…", "play": "Showing the 'music starts' effect…",
@@ -1643,17 +1832,17 @@ class App:
             ctk.CTkLabel(f, text=text, font=font(13), text_color=C["text"], anchor="w", height=32).grid(
                 row=row, column=0, columnspan=2, sticky="w", padx=18, pady=4)
 
-        label(0, "Accented letters")
+        label(3, "Accented letters")
         self.m_accents = option_menu(f, lambda v: self._pick_text("text_accents", ACCENT_MODES, v))
         self.m_accents.configure(values=list(ACCENT_MODES.values()), width=200)
         self.m_accents.set(ACCENT_MODES.get(self.cfg.text_accents, ACCENT_MODES["keep"]))
-        self.m_accents.grid(row=0, column=2, sticky="e", padx=18, pady=4)
+        self.m_accents.grid(row=3, column=2, sticky="e", padx=18, pady=4)
 
-        label(1, "Cyrillic")
+        label(4, "Cyrillic")
         self.m_cyr = option_menu(f, lambda v: self._pick_text("text_cyrillic", CYRILLIC_MODES, v))
         self.m_cyr.configure(values=list(CYRILLIC_MODES.values()), width=200)
         self.m_cyr.set(CYRILLIC_MODES.get(self.cfg.text_cyrillic, CYRILLIC_MODES["auto"]))
-        self.m_cyr.grid(row=1, column=2, sticky="e", padx=18, pady=4)
+        self.m_cyr.grid(row=4, column=2, sticky="e", padx=18, pady=4)
 
         label(2, "Show what was pressed")
         self.sw_actions = Switch(f, text="", width=46, command=self._toggle_actions,
@@ -1664,35 +1853,15 @@ class App:
             self.sw_actions.select()
         self.sw_actions.grid(row=2, column=2, sticky="e", padx=(0, 6), pady=4)
 
-        label(4, "Animated tray icon")
-        self.sw_tray = Switch(f, text="", width=46, progress_color=C["green"], button_color="#FFFFFF",
-                                     button_hover_color="#E6E6E6", fg_color=C["field_hover"],
-                                     command=self._toggle_tray_anim)
-        if self.cfg.tray_animation:
-            self.sw_tray.select()
-        self.sw_tray.grid(row=4, column=2, sticky="e", padx=(0, 6), pady=4)
-
-        label(5, "Start with Windows")
-        self.sw_autostart = Switch(f, text="", width=46, progress_color=C["green"], button_color="#FFFFFF",
-                                          button_hover_color="#E6E6E6", fg_color=C["field_hover"],
-                                          command=self._toggle_autostart)
-        try:
-            from . import autostart
-            if autostart.is_enabled():
-                self.sw_autostart.select()
-        except Exception:  # noqa: BLE001
-            self.sw_autostart.configure(state="disabled")
-        self.sw_autostart.grid(row=5, column=2, sticky="e", padx=(0, 6), pady=4)
-
-        label(6, "Progress bar")
+        label(0, "Progress bar")
         self.m_progress = option_menu(f, self._pick_progress)
         self.m_progress.configure(values=list(PROGRESS_STYLES.values()), width=200)
         self.m_progress.set(PROGRESS_STYLES.get(self.cfg.progress_style, PROGRESS_STYLES["framed"]))
-        self.m_progress.grid(row=6, column=2, sticky="e", padx=18, pady=4)
+        self.m_progress.grid(row=0, column=2, sticky="e", padx=18, pady=4)
         prev = self._oled_box = ctk.CTkFrame(f, fg_color="transparent")
-        prev.grid(row=7, column=0, columnspan=3, sticky="ew", padx=18, pady=(4, 4))
+        prev.grid(row=1, column=0, columnspan=3, sticky="ew", padx=18, pady=(4, 4))
         prev.grid_columnconfigure(1, weight=1)
-        prev.grid_rowconfigure(0, minsize=round(80 * ctk.ScalingTracker.get_widget_scaling(self.root)))
+        prev.grid_rowconfigure(0, minsize=round(80 * self._scale))
         self.oled = ctk.CTkLabel(prev, text="")
         self.oled.grid(row=0, column=0, sticky="w")
         # options for the "Times + bar" layout
@@ -1733,10 +1902,9 @@ class App:
 
         ctk.CTkLabel(f, text="Test “čšž Жж” on the keyboard",
                      font=font(12), text_color=C["muted"], anchor="w", height=28).grid(
-            row=8, column=0, columnspan=2, sticky="w", padx=18, pady=(8, 11))
-        ghost_button(f, "Send test text", self._send_test_text).grid(
-            row=8, column=2, sticky="e", padx=18, pady=(8, 11))
-        self._build_screen_rest(f, 9)
+            row=5, column=0, columnspan=2, sticky="w", padx=18, pady=4)
+        ghost_button(f, "Send test text", self._send_test_text).grid(row=5, column=2, sticky="e", padx=18, pady=4)
+        self._build_screen_rest(f, 6)
         return f
 
     # ---- the screen's rest, for keyboards without RGB (otherwise it is in the Lights tab) ----
@@ -1795,10 +1963,8 @@ class App:
         self.cfg.progress_style = next(k for k, v in PROGRESS_STYLES.items() if v == label)
         self._apply()
         self._stage.fade(self._oled_box, self._refresh_oled)
-        if self.service.status.get("fw", 0) < 4:
-            self.say("The progress bar needs Pepinot v0.4 or newer.", C["amber"])
-        else:
-            self.say("Saved – the keyboard shows it now.")
+        if not self._needs(4, "The progress bar needs Pepinot v0.4 or newer."):
+            self.say("Saved – the keyboard shows it now." if self.service.status["keyboard"] else "Saved.")
 
     def _oled_song(self) -> tuple[str, str, int, int]:
         """Title, artist, position and length (ms) of the song playing now, or a sample song."""
@@ -1813,20 +1979,21 @@ class App:
 
     def _oled_loop(self) -> None:
         """Keeps the preview in step with the song while the Display tab is in view."""
-        if self.root.state() not in ("withdrawn", "iconic") and self.tabs.get() == "Display":
+        self.root.after(500, self._oled_loop)  # first: an error below must not end it
+        if self.root.state() not in ("withdrawn", "iconic") and self._tab_now == "Display":
             self._refresh_oled()
-        self.root.after(500, self._oled_loop)
 
     def _refresh_oled(self) -> None:
         """Preview of the keyboard screen with the current song and its position (or a sample)."""
         title, artist, pos, length = self._oled_song()
         style = self.cfg.progress_style
         times = style == "times"
-        phase = times and self.cfg.progress_alt and int(time.monotonic() / 2.5) % 2 == 1  # like the keyboard
+        phase = times and self.cfg.progress_alt and int(time.monotonic() / 4) % 3 == 0  # like the keyboard
         img = oled_preview.render(style, self.cfg.progress_alt, title, artist,
                                   pos, length, show_artist_phase=phase,
                                   elapsed=self.cfg.progress_elapsed, remaining=self.cfg.progress_remaining,
-                                  whole=self.cfg.progress_whole)
+                                  whole=self.cfg.progress_whole, accents=self.cfg.text_accents,
+                                  cyrillic="latin" if self.cfg.text_cyrillic == "latin" else "keep")
         key = img.tobytes()
         if key != self._oled_key:  # only swap the picture when it changed
             self._oled_key = key
@@ -1880,9 +2047,8 @@ class App:
         self.keys_row = ctk.CTkFrame(f, fg_color="transparent")
         self.keys_row.grid(row=3, column=0, columnspan=3, pady=(8, 4))
         self._key_btns = []
-        key_icons = [ICONS["like"], ICONS["multi"], ICONS["add"], "\uE892", "\uE769", "\uE893"]
-        for i, ic in enumerate(key_icons):
-            b = RoundButton(self.keys_row, text=ic, font=icon_font(22), width=62, height=58, corner_radius=12,
+        for i, ic in enumerate(KEY_SIGNS):
+            b = RoundButton(self.keys_row, text=ic, font=key_font(ic, 22), width=62, height=58, corner_radius=12,
                               border_width=3, command=lambda i=i: self._key_clicked(i))
             b.grid(row=0, column=i, padx=4)
             self._key_btns.append(b)
@@ -1911,12 +2077,12 @@ class App:
         self.bright.bind("<ButtonRelease-1>", lambda e: self._save_lights())
         self.bright_lbl = ctk.CTkLabel(f, text="", font=font(13), text_color=C["sub"], width=44, anchor="e")
         self.bright_lbl.grid(row=5, column=2, sticky="e", padx=(0, 18), pady=5)
-        self.bright.set(self.cfg.led_brightness)
+        no_wheel(self.bright).set(self.cfg.led_brightness)
 
         ctk.CTkFrame(f, height=1, fg_color=C["border"]).grid(row=6, column=0, columnspan=3, sticky="ew",
                                                              padx=18, pady=(10, 6))
-        self.sw_sleep = self._switch(f, 7, "Turn off when the PC sleeps or shuts down", "off_on_sleep")
-        self.sw_screen = self._switch(f, 8, "Also turn off when the screen turns off", "off_on_screen_off")
+        self.sw_sleep = self._switch(f, 7, "Go dark when the PC sleeps or shuts down", "off_on_sleep")
+        self.sw_screen = self._switch(f, 8, "Also when the monitor turns off", "off_on_screen_off")
         self._build_rest_rows(f, 9)
         self._refresh_lights()
         return f
@@ -1960,10 +2126,8 @@ class App:
         self.cfg.save()
         self.service.config = self.cfg.copy()
         self._refresh_rest()
-        fw = self.service.kb.fw_version if self.service.kb.connected else 0
-        if 0 < fw < 7:
-            self.say("Resting and night hours need Pepinot v0.7 or newer.", C["amber"])
-        else:
+        rest = any(not k.startswith("off_on") for k in kw)  # going dark with the PC works with any firmware
+        if not (rest and self._needs(7, "Resting and night hours need Pepinot v0.7 or newer.")):
             self.say("Saved.")
 
     def _refresh_rest(self) -> None:
@@ -2014,6 +2178,14 @@ class App:
         if self._shown.get(widget) != kw:
             self._shown[widget] = kw
             widget.configure(**kw)
+
+    def _needs(self, version: int, text: str) -> bool:
+        """Says text if a keyboard with older firmware is connected (0: the original one)."""
+        s = self.service.status
+        old = bool(s["keyboard"]) and s.get("fw") is not None and s["fw"] < version
+        if old:
+            self.say(text, C["amber"])
+        return old
 
     def _bg(self, fn, on_done=None, on_error=None) -> None:
         def run():
@@ -2118,32 +2290,93 @@ class App:
     # ---- periodic refresh -------------------------------------------------
 
     def _tick(self) -> None:
+        """Whatever goes wrong here, the window keeps up with the news, and Open and Quit in the tray work."""
+        for part in (self._follow_scale, self._refresh, self._take_results):
+            try:
+                part()
+            except Exception as e:  # noqa: BLE001
+                if repr(e) != self._tick_error:  # not ten times a second
+                    self._tick_error = repr(e)
+                    self.root.report_callback_exception(type(e), e, e.__traceback__)
+        self.root.after(TICK_MS, self._tick)
+
+    def _follow_scale(self) -> None:
+        """The window has moved to a screen with another scale: what is measured in real pixels follows."""
+        sc = ctk.ScalingTracker.get_widget_scaling(self.root)
+        if sc == self._scale:
+            return
+        self._scale = sc
+        self._wrap.grid_columnconfigure(0, minsize=round(470 * sc))
+        self._oled_box.grid_rowconfigure(0, minsize=round(80 * sc))
+        self._viz_scale, self._viz_h = sc, int(66 * sc)
+        self.viz.configure(height=max(1, round(self._viz_h * self._viz_fold)))
+        for page in getattr(self, "_drawer_pages", {}).values():
+            page.rescale()
+
+        def refit() -> None:  # customtkinter holds the window's size for a second
+            if self._drawer_open:
+                self._drawer_slot_at = None
+                self._drawer_follow()
+            else:
+                tk.Tk.wm_geometry(self.root, "")
+
+        self.root.after(1100, refit)
+
+    def _account_text(self, state: str) -> tuple[str, str, str]:
+        """For the Now Playing card while nobody is logged in."""
+        again = "Trying again by itself"
+        texts = {"Offline": ("OFFLINE", "Spotify can't be reached", again),
+                 "Rate limited": ("WAITING", "Spotify is busy", again),
+                 "Not set up": ("SPOTIFY", "Connecting…", "Just a moment"),
+                 "Refused": ("NOT CONNECTED", "Spotify refuses the login", "Press Connect, or see the Guide"),
+                 "Login expired": ("NOT CONNECTED", "Connect Spotify", "The login has expired: press Connect")}
+        if not self.cfg.client_id:
+            return "NOT CONNECTED", "Connect Spotify", "Paste your Client ID below to get started"
+        return texts.get(state, ("NOT CONNECTED", "Connect Spotify", "Press Connect to log in"))
+
+    def _refresh(self) -> None:
         s = self.service.status
         # fixed names (the window stays narrow); the dot shows the state, hovering shows details
-        self.pill_kb.set(C["green"] if s["keyboard"] else C["muted"], "Keyboard")
+        twice = s.get("old_driver")
+        self.pill_kb.set((C["amber"] if twice else C["green"]) if s["keyboard"] else C["muted"], "Keyboard")
+        ask = not self.cfg.kind_chosen and self._ask_kind is not None
+        free = self.root.state() == "normal" and self.root.grab_current() is None  # no other question open
+        if ask and self._ask_kind and free:
+            self._ask_kind = None  # once per start
+            self._open(WhichKeyboard)
+        elif twice and not ask and not self._told_old_driver and free:
+            self._told_old_driver = True
+            OldDriver(self)
         sp_state = s["spotify"]
         if s["user"]:
             self.pill_sp.set(C["amber"] if sp_state in ("Offline", "Rate limited") else C["green"], "Spotify")
-        elif sp_state in ("Offline", "Login expired"):
+        elif sp_state in ("Offline", "Login expired", "Refused"):
             self.pill_sp.set(C["red"], "Spotify")
         else:
             self.pill_sp.set(C["amber"], "Spotify")
 
-        logged_in = bool(s["user"])
+        user = s["user"]  # once: another thread writes it
+        logged_in = bool(user)
+        # The login is there, only not checked yet: nothing to fill in
+        known = logged_in or bool(self.cfg.client_id) and sp_state in ("Not set up", "Offline", "Rate limited")
+        if known != self._account_known:
+            self._account_known = known
+            (self.acc_out.grid_remove if known else self.acc_in.grid_remove)()
+            (self.acc_in if known else self.acc_out).grid(row=1, column=0, columnspan=2, sticky="ew",
+                                                          padx=18, pady=(0, 16))
+            self._fill_playlists()
         if logged_in != self._logged_in:
             self._logged_in = logged_in
-            (self.acc_out.grid_remove if logged_in else self.acc_in.grid_remove)()
-            (self.acc_in if logged_in else self.acc_out).grid(row=1, column=0, columnspan=2, sticky="ew",
-                                                              padx=18, pady=(0, 16))
             if logged_in and not self.all_playlists:
                 self.load_playlists(quiet=True)
-        if logged_in:
-            self._set(self.user_lbl, text=fit(s["user"], self.f_user, 330))
-            self._set(self.avatar, text=(s["user"][:1] or "?").upper())
+            self._fill_playlists()
+        self._set(self.user_cap, text="Connected as" if logged_in else "Your login is saved")
+        self._set(self.user_lbl, text=fit(user, self.f_user, 330) if logged_in else "Waiting for Spotify")
+        self._set(self.avatar, text=user[0].upper() if logged_in else "…")
         self._update_avatar(s.get("avatar_url") if logged_in else None)
 
         if not logged_in:
-            k, t, a = "NOT CONNECTED", "Connect Spotify", "Paste your Client ID below to get started"
+            k, t, a = self._account_text(sp_state)
         elif s["title"]:
             k = "NOW PLAYING" if s["playing"] else "PAUSED"
             t, a = s["title"], s["artist"]
@@ -2174,8 +2407,14 @@ class App:
                 self._set(lb, text_color=C["green"] if on else C["text"], font=self.f_row_b if on else self.f_row)
         fw = s.get("fw")
         fw_txt = "" if not s["keyboard"] or fw is None else (f"  ·  {brand.FIRMWARE} {updater.version_name(fw)}" if fw else "  ·  original firmware")
-        self._set(self.ver_lbl, text=f"v{__version__}{fw_txt}")
-        knob = s.get("knob")
+        self._set(self.set_fw, text=fw_txt.strip(" ·") or "not connected")
+        self._set(self.set_knob, text=f"{s['knob']}%" if s["keyboard"] and s.get("knob") is not None else "")
+        self._set(self.btn_updates, text=f"Update to v{self.release.version}" if self.release else "Look for updates")
+        if self.release:
+            self._set(self.ver_lbl, text=f"Update to v{self.release.version}", text_color=C["green"])
+        else:
+            self._set(self.ver_lbl, text=f"v{__version__}{fw_txt}", text_color=C["muted"])
+        knob = s.get("knob") if s["keyboard"] else None
         self._set(self._rows["knob"], text="Volume knob" + (f"  ·  {knob}%" if knob is not None else ""))
         if self.tray:
             tip = brand.NAME
@@ -2185,6 +2424,8 @@ class App:
                 tip += "\nKeyboard not connected"
             self.tray.set_tooltip(tip)
 
+    def _take_results(self) -> None:
+        """What the background threads have for the window."""
         while True:
             try:
                 self._results.get_nowait()()
@@ -2192,7 +2433,6 @@ class App:
                 break
             except Exception:  # noqa: BLE001  one bad result must not stop the window's updates
                 log.exception("Could not show a background result")
-        self.root.after(TICK_MS, self._tick)
 
     # ---- links (now playing) -------------------------------------------------
 
@@ -2232,6 +2472,7 @@ class App:
         self._np_artist_key = key
         for w in self.np_artist.winfo_children():
             w.destroy()
+        self._artists_cut = not artists and fit(plain, self.f_artist, SONG_W) != plain
         if not artists:
             ctk.CTkLabel(self.np_artist, text=fit(plain, self.f_artist, SONG_W), font=self.f_artist, text_color=C["sub"],
                          anchor="w", height=20).grid(row=0, column=0)
@@ -2239,7 +2480,8 @@ class App:
         used = 0
         for k, (name, uri, url) in enumerate(artists):
             w = self.f_artist.measure(name)
-            if used + w > SONG_W - 24 and k > 0:
+            self._artists_cut = used + w > SONG_W - 24  # here, or in this name
+            if self._artists_cut and k > 0:
                 ctk.CTkLabel(self.np_artist, text=" …", font=self.f_artist, text_color=C["sub"], height=20,
                              width=0).grid(row=0, column=2 * k)
                 break
@@ -2301,9 +2543,9 @@ class App:
                 self.root.deiconify()
                 motion.paint(self.root)
         self.root.lift()
-        self.root.attributes("-topmost", True)
-        self.root.after(200, lambda: self.root.attributes("-topmost", False))
-        self.root.focus_force()
+        self._topmost(True)
+        self.root.after(200, lambda: self._topmost(self.cfg.on_top))
+        (self.root.grab_current() or self.root).focus_force()
 
     def _keep_position(self) -> None:
         if self.root.state() == "normal":
@@ -2314,6 +2556,7 @@ class App:
 
     def hide(self) -> None:
         self._keep_position()
+        self._close_popup()
         self.root.withdraw()
         if self.tray:
             self.tray.hint_once()
@@ -2330,10 +2573,49 @@ class App:
 
     # ---- account ----------------------------------------------------------
 
-    def copy_redirect(self) -> None:
+    def copy_text(self, name: str, text: str) -> None:
         self.root.clipboard_clear()
-        self.root.clipboard_append(self.cfg.redirect_uri)
-        self.say("Redirect URI copied to clipboard.")
+        self.root.clipboard_append(text)
+        self.say(f"{name} copied. Paste it into Spotify's form.")
+
+    def connect_guide(self) -> None:
+        """The Guide at its steps for connecting."""
+        self._drawer_show("guide")
+        page = self._drawer_pages["guide"]
+        page.highlight("Connect Spotify")
+        page.glide_to("Connect Spotify")
+
+    def _entry_menu(self, e) -> str:
+        """Right-click in the Client ID box. Tk's entries have no menu of their own."""
+        box = self.client_entry
+        box.focus()
+        try:
+            has_text = bool(self.root.clipboard_get().strip())
+        except tk.TclError:  # empty, or a picture
+            has_text = False
+        m = tk.Menu(box, tearoff=0, bg=C["field"], fg=C["text"], activebackground=C["field_hover"],
+                    activeforeground=C["text"], disabledforeground=C["muted"], bd=0)
+        m.add_command(label="Paste", command=self.paste_client_id, state="normal" if has_text else "disabled")
+        m.add_command(label="Copy", command=self.copy_client_id, state="normal" if box.get() else "disabled")
+        m.add_command(label="Clear", command=lambda: box.delete(0, "end"), state="normal" if box.get() else "disabled")
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+        return "break"
+
+    def paste_client_id(self) -> None:
+        """Replaces what is in the box, so nothing old is left around it."""
+        try:
+            text = "".join(self.root.clipboard_get().split())
+        except tk.TclError:
+            return
+        self.client_entry.delete(0, "end")
+        self.client_entry.insert(0, text)
+
+    def copy_client_id(self) -> None:
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.client_entry.get().strip())
 
     def login(self) -> None:
         if self._login_stop:  # the button says Cancel while it waits for the browser
@@ -2372,6 +2654,7 @@ class App:
         self.service.logout()
         self.service.status.update(user=None, spotify="Not logged in", title="", artist="", image_url=None)
         self.all_playlists, self.edit_playlists = [], []
+        self._playlists_loaded = False
         if brand.PUBLIC:  # Spotify's terms: what came from the account goes when it is disconnected
             self._art_cache.clear()
             for name in ("add", "play"):
@@ -2391,13 +2674,16 @@ class App:
         if wait:  # asking now would only make Spotify's block longer
             if not quiet:
                 self.say(f"Spotify can't be asked right now. Trying again in {max(1, round(wait / 60))} min.", C["amber"])
-            self._playlists_later(wait + 2)
+            self._playlists_later(wait + 2, asked=not quiet)
             return
         self._loading_playlists = True
+        self._fill_playlists()
 
         def done(lists):
             self._loading_playlists = False
+            self._playlists_loaded = lists is not None
             if lists is None:
+                self._fill_playlists()
                 if not quiet:
                     self.say("Connect Spotify to load your playlists.", C["amber"])
                 return
@@ -2409,15 +2695,25 @@ class App:
 
         def failed(e):
             self._loading_playlists = False
+            self._fill_playlists()
             if not quiet:
                 self.say(f"Could not load playlists: {shorten(str(e), 50)}", C["red"])
             self._playlists_later(60)
 
         self._bg(self.service.playlists, done, failed)
 
-    def _playlists_later(self, seconds: float) -> None:
-        if not self.all_playlists:
-            self.root.after(int(seconds * 1000), lambda: self.all_playlists or self.load_playlists(quiet=True))
+    def _playlists_later(self, seconds: float, asked: bool = False) -> None:
+        """asked: with the button, so also when there are some already."""
+        if not self.all_playlists or asked:
+            if self._playlists_job:
+                self.root.after_cancel(self._playlists_job)
+
+            def run() -> None:
+                self._playlists_job = None
+                if not self.all_playlists or asked:
+                    self.load_playlists(quiet=True)
+
+            self._playlists_job = self.root.after(int(seconds * 1000), run)
 
     def _labels(self, items: list[dict]) -> dict[str, dict]:
         out: dict[str, dict] = {}
@@ -2437,7 +2733,9 @@ class App:
             menu.set(current or "Choose a playlist…")
         else:
             menu.configure(values=[pname] if pname else ["-"], state="disabled")
-            menu.set(fit(pname, self.f_row, MENU_W) if pname else "Connect to choose")
+            menu.set(fit(pname, self.f_row, MENU_W) if pname else "Connect to choose" if not self._account_known
+                     else "No playlist of your own" if self._playlists_loaded
+                     else "Loading…" if self._loading_playlists or not self._logged_in else "Press Reload")
         return mapping
 
     def _fill_playlists(self) -> None:
@@ -2516,7 +2814,7 @@ class App:
         body.grid(row=1, column=1, sticky="nsew", padx=(6, 6))
         body.grid_rowconfigure(0, weight=1)
         body.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(d, text="Esc or Guide closes this panel", font=font(11), text_color=C["muted"],
+        ctk.CTkLabel(d, text="Esc closes this panel", font=font(11), text_color=C["muted"],
                      height=18).grid(row=2, column=1, sticky="w", padx=20, pady=(6, 14))
         self._drawer_pages: dict[str, DocView] = {}
         for name in DRAWER_PAGES:
@@ -2538,32 +2836,31 @@ class App:
         self._push(self._drawer_body, lambda: self._drawer_page(name), side, C["bg"])
 
     def _drawer_page(self, name: str) -> None:
+        turned = name != self._drawer_page_name or not self._drawer_open
         self._drawer_page_name = name
         self._drawer_seg.set(DRAWER_PAGES[name])
         for n, page in self._drawer_pages.items():  # only the page in view is mapped (less to repaint)
             (page.grid if n == name else page.grid_remove)()
         if name == "guide":
-            self._guide_focus(self.tabs.get())
+            self._guide_focus(self._tab_now, now=turned)  # it slides in where it will stay
         self._guide_btn_state()
 
     def _guide_open(self, title: str) -> None:
         """A section of the Guide was clicked: open its tab. The Guide stays where you were reading."""
-        tab = GUIDE_TAB[title]
-        self.tabs.set(tab)
-        self._switch_tab(tab)
+        self._go_tab(GUIDE_TAB[title])
         if self._focus_job:
             self.root.after_cancel(self._focus_job)
             self._focus_job = None
         self._drawer_pages["guide"].highlight(title)
 
-    def _guide_focus(self, tab: str) -> None:
+    def _guide_focus(self, tab: str, now: bool = False) -> None:
         """Highlight the Guide section for the tab in use and glide to it."""
         page = self._drawer_pages["guide"]
         page.update_idletasks()
         page._resized()
         title = TAB_GUIDE.get(tab) if self.cfg.client_id else "Connect Spotify"  # first things first
         page.highlight(title)
-        page.glide_to(title)
+        page.glide_to(title, now)
 
     def _guide_btn_state(self) -> None:
         on = self._drawer_open and self._drawer_page_name == "guide"
@@ -2597,10 +2894,10 @@ class App:
             return
         self._drawer_open = True
         self._guide_btn_state()
-        self._slide(True, animate)
         if not self.cfg.guide_open:
             self.cfg.guide_open = True
             self.cfg.save()
+        self._slide(True, animate)
 
     def _drawer_close(self) -> None:
         if not self._drawer_open:
@@ -2635,16 +2932,20 @@ class App:
         strip is the same dark as the background) and then the drawer slides out from behind the
         main content, left to right; closing slides it back, then narrows the window."""
         r = self.root
-        if self._slide_job:
+        self._stage.end(self._drawer_body)
+        halfway = self._slide_job is not None
+        if halfway:
             r.after_cancel(self._slide_job)
             self._slide_job = None
         base_w, h = self._natural_size()
         full = f"{round(base_w + DRAWER_W)}x{round(h)}"
-        if opening:
+        if opening and not halfway:
             self._drawer_place(base_w, h, DRAWER_W)  # hidden behind the main content
             r.geometry(full)
             r.update_idletasks()
             r.update()  # take the one slow repaint now, before the slide starts
+            if not self._drawer_open:  # that handled another click, which closed it again
+                return
         if not animate:
             if opening:
                 self._drawer_place(base_w, h)
@@ -2653,7 +2954,7 @@ class App:
                 tk.Tk.wm_geometry(r, "")
             return
         cur = -self._drawer.winfo_x() / ctk.ScalingTracker.get_window_scaling(r)  # current offset
-        start, end = (cur if not opening else DRAWER_W), (0.0 if opening else DRAWER_W)
+        start, end = (cur if halfway or not opening else DRAWER_W), (0.0 if opening else DRAWER_W)
         t0 = time.perf_counter()
         motion.fine_timer_for(r, DRAWER_SLIDE_S)
 
@@ -2702,10 +3003,52 @@ class App:
         if not self.service.status["keyboard"] or self.service.status.get("knob_raw") is None:
             self.say("Connect the keyboard first.", C["amber"])
             return
-        KnobCalibration(self)
+        self._open(KnobCalibration)
 
     def keyboard_software(self) -> None:
-        KeyboardSoftware(self)
+        self._open(KeyboardSoftware)
+
+    # ---- a new version of the app ------------------------------------------
+
+    def app_update(self) -> None:
+        self.show()
+        self._open(AppUpdate)
+
+    def look_for_update(self, done=lambda ok: None) -> None:
+        """Asks GitHub in the background; done(True) when it has answered."""
+        def found(release) -> None:
+            if release and release != self.release:
+                log.info("version %s is available", release.version)
+            self.release = release
+            self.cfg.update_checked_at = time.time()
+            self.cfg.update_found = release.version if release else ""
+            self.cfg.save()
+            done(True)
+        self._bg(appupdate.newest, found, lambda e: done(False))
+
+    def _daily_look(self) -> None:
+        since = time.time() - self.cfg.update_checked_at
+        waiting = not self.release and appupdate.number(self.cfg.update_found) > appupdate.number(__version__)
+        if self.cfg.update_check and appupdate.home() and (waiting or not 0 <= since < appupdate.ASK_EVERY_S):
+            self.look_for_update()
+        self.root.after(3600_000, self._daily_look)
+
+    def _after_update(self) -> None:
+        if done := appupdate.result():
+            version, error = done
+            if error:
+                self.say(f"The update didn't work, so this is still v{__version__}. ({error})", C["amber"])
+            else:
+                self.say(f"Updated to v{version}. Click the version number to see what's new.", C["green"])
+        appupdate.tidy()
+
+    def _open(self, dialog) -> None:
+        """One at a time: a double click opened two on top of each other."""
+        if self._dialog is not None and self._dialog.win.winfo_exists():
+            self._dialog.win.lift()
+            self._dialog.win.focus()
+        else:
+            self._dialog = dialog(self)
 
     # ---- display ----------------------------------------------------------
 
@@ -2746,11 +3089,17 @@ class App:
             self._fold_job = self.root.after(2, step) if t < 1 else None
 
         step()
-        self.say("Audio graph on." if on else "Audio graph off. Its audio capture stops too.")
+        heard = self.cfg.tray_animation or (self.cfg.rgb and self.cfg.led_mode == "music")
+        self.say("Audio graph on." if on else "Audio graph off." + ("" if heard else " Its audio capture stops too."))
 
     def _toggle_tray_anim(self) -> None:
         self.cfg.tray_animation = bool(self.sw_tray.get())
         self._apply()
+        self.say("Saved.")
+
+    def _toggle_update_check(self) -> None:
+        self.cfg.update_check = bool(self.sw_updates.get())
+        self.cfg.save()
         self.say("Saved.")
 
     def _toggle_autostart(self) -> None:
@@ -2878,13 +3227,10 @@ class App:
         self._save_lights()
         self._flow(self.tab_lights, self._refresh_lights, self.led_seg, before,
                    [self._light_slot, self._light_hint_slot], self.led_seg)
-        if self.cfg.led_mode == "per_key" and self.service.status.get("fw", 0) < 2:
-            self.say("Per-key colours need the new keyboard firmware; using the first colour for all.",
-                     C["amber"])
+        if self.cfg.led_mode == "per_key":
+            self._needs(2, "Per-key colours need Pepinot; using the first colour for all keys.")
         elif self.cfg.led_mode == "music":
-            if self.service.status.get("fw", 0) < 2:
-                self.say("Music mode needs Pepinot: Keyboard software, above the tabs, installs it.", C["amber"])
-            else:
+            if not self._needs(2, "Music mode needs Pepinot: install it in the settings, Keyboard software."):
                 self.say("Each key follows part of the music: Like = bass … Next = treble.")
 
     def _pick_color(self, color: str) -> None:
@@ -2941,7 +3287,8 @@ class App:
             self._refresh_lights()
 
         self._color_popup(self._key_btns[i], KEY_NAMES[i], self._current_color(),
-                          self._pick_color, colors=not one, bright=(c.led_key_bright[i], bright, f"{KEY_NAMES[i]} brightness"),
+                          self._pick_color, colors=not one,
+                          bright=(c.led_key_bright[i], bright, f"{KEY_NAMES[i]} brightness") if c.led_mode != "off" else None,
                           reopen=lambda: self._key_clicked(i), key=i)
 
     # ---- colour popup (Lights keys, effect colours, Like colours) ----------------------------
@@ -3030,7 +3377,7 @@ class App:
                                button_hover_color=C["green_hover"], progress_color=C["green"],
                                fg_color=C["field_hover"],
                                command=lambda v: (pct.configure(text=f"{int(round(v))}%"), on_change(int(round(v)))))
-            sl.set(value)
+            no_wheel(sl).set(value)
             sl.bind("<ButtonRelease-1>", lambda e: self._save_lights())
             sl.grid(row=1, column=0, columnspan=2, sticky="ew")
             pct.grid(row=1, column=2, padx=(6, 0))
@@ -3118,15 +3465,16 @@ class KnobCalibration:
         no_resize(w)
         w.transient(app.root)
         w.protocol("WM_DELETE_WINDOW", self.close)
+        w.bind("<Escape>", lambda e: self.close())
         box = Box(w, fg_color=C["card"], corner_radius=14, border_width=1, border_color=C["border"])
         box.grid(padx=20, pady=20)
-        box.grid_columnconfigure(0, weight=1, minsize=round(340 * ctk.ScalingTracker.get_widget_scaling(w)))
+        box.grid_columnconfigure(0, weight=1, minsize=round(360 * ctk.ScalingTracker.get_widget_scaling(w)))
         self.lbl_step = ctk.CTkLabel(box, text="", font=font(11, True), text_color=C["green"], height=18)
         self.lbl_step.grid(row=0, column=0, sticky="w", padx=20, pady=(18, 0))
         self.lbl_text = ctk.CTkLabel(box, text="", font=font(17, True), text_color=C["text"], height=28)
         self.lbl_text.grid(row=1, column=0, sticky="w", padx=20)
         self.lbl_hint = ctk.CTkLabel(box, text="\n", font=font(12), text_color=C["muted"], height=36, justify="left",
-                                     anchor="nw", wraplength=300)
+                                     anchor="nw", wraplength=320)
         self.lbl_hint.grid(row=2, column=0, sticky="ew", padx=20, pady=(2, 6))
         self.lbl_raw = ctk.CTkLabel(box, text="", font=font(40, True), text_color=C["text"], height=52)
         self.lbl_raw.grid(row=3, column=0, pady=(4, 0))
@@ -3135,7 +3483,7 @@ class KnobCalibration:
         btns = ctk.CTkFrame(box, fg_color="transparent")
         btns.grid(row=5, column=0, sticky="ew", padx=20, pady=(0, 18))
         btns.grid_columnconfigure(1, weight=1)
-        ghost_button(btns, "Reset", self.reset).grid(row=0, column=0)
+        ghost_button(btns, "Use default", self.reset).grid(row=0, column=0)
         self.btn_mid = ghost_button(btns, "Set as 50 %", self.set_middle)
         self.btn_next = ctk.CTkButton(btns, text="Next", command=self.next, width=110, height=36, corner_radius=18,
                                       fg_color=C["green"], hover_color=C["green_hover"], text_color="#000000",
@@ -3187,6 +3535,7 @@ class KnobCalibration:
         margin = 0.02 * abs(self.hi - self.lo)
         if min(self.lo, self.hi) + margin < raw < max(self.lo, self.hi) - margin:
             self.mid = raw
+            self.lbl_hint.configure(text="Set. Press Save.")
         else:
             self.lbl_hint.configure(text="That is one of the ends. Turn the knob to the middle first.")
 
@@ -3232,6 +3581,254 @@ class KnobCalibration:
         try:
             self.win.grab_release()
         except Exception:  # noqa: BLE001
+            pass
+        self.win.destroy()
+
+
+def keyboard_picture(rgb: bool, width: int, height: int) -> Image.Image:
+    """The six keys with their lights, for choosing between the two keyboards."""
+    k = 4  # drawn larger, for smooth edges
+    img = Image.new("RGBA", (width * k, height * k), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([0, 0, width * k - 1, height * k - 1], radius=height * k * 0.22, fill="#0E0E0E", outline=C["outline"],
+                        width=k)
+    colors = ["#FF3B30", "#FF9500", "#FFD60A", "#30D5C8", "#0A84FF", "#BF5AF2"] if rgb else ["#2BD15A"] * 6
+    gap = width * k * 0.035
+    side = (width * k - 7 * gap) / 6
+    top = (height * k - side) / 2
+    for i, col in enumerate(colors):
+        x = gap + i * (side + gap)
+        d.rounded_rectangle([x, top, x + side, top + side], radius=side * 0.24, fill=col)
+    return img.resize((width, height), Image.LANCZOS)
+
+
+class WhichKeyboard:
+    """The first question of a new installation: with RGB or with green lights. Asked again next time if it is closed."""
+
+    TILE_W, PIC = 200, (160, 44)
+    TEXTS = {True: ("RGB lights", "Any colour, set in the app"), False: ("Green lights", "The older one, always green")}
+
+    def __init__(self, app: "App") -> None:
+        self.app = app
+        w = self.win = ctk.CTkToplevel(app.root)
+        open_without_flash(w)
+        w.title("Your keyboard")
+        w.configure(fg_color=C["bg"])
+        no_resize(w)
+        w.transient(app.root)
+        w.protocol("WM_DELETE_WINDOW", self.close)
+        w.bind("<Escape>", lambda e: self.close())
+        box = Box(w, fg_color=C["card"], corner_radius=14, border_width=1, border_color=C["border"])
+        box.grid(padx=20, pady=20)
+        ctk.CTkLabel(box, text="Which keyboard do you have?", font=font(17, True), text_color=C["text"], anchor="w",
+                     height=28).grid(row=0, column=0, columnspan=2, sticky="w", padx=20, pady=(18, 0))
+        ctk.CTkLabel(box, text="Look at the lights under its keys. You can change this later in the settings.", font=font(12),
+                     text_color=C["sub"], anchor="w", height=18).grid(row=1, column=0, columnspan=2, sticky="w", padx=20,
+                                                                      pady=(2, 14))
+        self.tiles = {}
+        for col, (rgb, texts) in enumerate(self.TEXTS.items()):
+            self.tiles[rgb] = self._tile(box, rgb, *texts)
+            self.tiles[rgb].grid(row=2, column=col, padx=(20, 6) if col == 0 else (6, 20), pady=(0, 20))
+        w.update_idletasks()
+        sc = ctk.ScalingTracker.get_window_scaling(w)
+        place_over(w, app.root, math.ceil(box.winfo_reqwidth() / sc) + 40, math.ceil(box.winfo_reqheight() / sc) + 40)
+        w.after(100, w.grab_set)
+
+    def _tile(self, master, rgb: bool, name: str, text: str) -> Box:
+        t = Box(master, fg_color=C["field"], corner_radius=12, border_width=1, border_color=C["outline"], cursor="hand2")
+        t.grid_columnconfigure(0, weight=1, minsize=round(self.TILE_W * ctk.ScalingTracker.get_widget_scaling(master)))
+        sc = ctk.ScalingTracker.get_widget_scaling(master)
+        pic = keyboard_picture(rgb, *(round(v * sc) for v in self.PIC))
+        parts = [ctk.CTkLabel(t, text="", image=ctk.CTkImage(pic, size=self.PIC)),
+                 ctk.CTkLabel(t, text=name, font=font(14, True), text_color=C["text"], height=22),
+                 ctk.CTkLabel(t, text=text, font=font(12), text_color=C["sub"], height=18)]
+        for row, (p, pady) in enumerate(zip(parts, ((18, 12), 0, (0, 16)))):
+            p.grid(row=row, column=0, padx=12, pady=pady)
+
+        def hover(on: bool) -> None:
+            t.configure(fg_color=C["field_hover"] if on else C["field"], border_color=C["green"] if on else C["outline"])
+
+        for p in (t, *parts):
+            p.bind("<Button-1>", lambda e: self.pick(rgb))
+            p.bind("<Enter>", lambda e: hover(True))
+            p.bind("<Leave>", lambda e: hover(False))
+        return t
+
+    def pick(self, rgb: bool) -> None:
+        self.close()
+        self.app._pick_key_lights(KEY_LIGHTS[rgb])
+
+    def close(self) -> None:
+        try:
+            self.win.grab_release()
+        except tk.TclError:
+            pass
+        self.win.destroy()
+
+
+class OldDriver:
+    """The keyboard's original driver runs as well, so both answer every key press. Said once per start."""
+
+    def __init__(self, app: "App") -> None:
+        w = self.win = ctk.CTkToplevel(app.root)
+        open_without_flash(w)
+        w.title("Two drivers")
+        w.configure(fg_color=C["bg"])
+        no_resize(w)
+        w.transient(app.root)
+        w.protocol("WM_DELETE_WINDOW", self.close)
+        w.bind("<Escape>", lambda e: self.close())
+        box = Box(w, fg_color=C["card"], corner_radius=14, border_width=1, border_color=C["border"])
+        box.grid(padx=20, pady=20)
+        for row, (text, size, bold, color, pady) in enumerate((
+                ("The original driver is running too", 17, True, C["text"], (18, 4)),
+                ("Both answer every key, so a like can say \"Could not like\" and Play/Pause can run twice.\n\n"
+                 "In the list of apps, find FlowPlaylist and choose Uninstall. Then restart the PC. "
+                 f"{brand.NAME} does everything it did.", 12, False, C["sub"], (0, 14)))):
+            ctk.CTkLabel(box, text=text, font=font(size, bold), text_color=color, justify="left", anchor="w",
+                         wraplength=360).grid(row=row, column=0, columnspan=2, sticky="ew", padx=20, pady=pady)
+        box.grid_columnconfigure(0, weight=1)
+        ghost_button(box, "Later", self.close).grid(row=2, column=0, sticky="e", padx=(20, 10), pady=(0, 18))
+        ctk.CTkButton(box, text="Open list of apps", command=self.open_apps, height=36, corner_radius=18,
+                      fg_color=C["green"], hover_color=C["green_hover"], text_color="#000000",
+                      font=font(14, True)).grid(row=2, column=1, padx=(0, 20), pady=(0, 18))
+        w.update_idletasks()
+        sc = ctk.ScalingTracker.get_window_scaling(w)
+        place_over(w, app.root, math.ceil(box.winfo_reqwidth() / sc) + 40, math.ceil(box.winfo_reqheight() / sc) + 40)
+
+    def open_apps(self) -> None:
+        os.startfile("ms-settings:appsfeatures")
+        self.close()
+
+    def close(self) -> None:
+        self.win.destroy()
+
+
+class AppUpdate:
+    """A new version of the app: what there is, and the button that installs it. The work is in appupdate.py."""
+
+    WIDTH = 400
+
+    def __init__(self, app: "App") -> None:
+        self.app, self.job, self.home = app, None, appupdate.home()
+        w = self.win = ctk.CTkToplevel(app.root)
+        open_without_flash(w)
+        w.title(f"{brand.NAME} update")
+        w.configure(fg_color=C["bg"])
+        no_resize(w)
+        w.transient(app.root)
+        w.protocol("WM_DELETE_WINDOW", self.close)
+        w.bind("<Escape>", lambda e: self.close())
+        box = self.box = Box(w, fg_color=C["card"], corner_radius=14, border_width=1, border_color=C["border"])
+        box.grid(padx=20, pady=20)
+        box.grid_columnconfigure(0, weight=1, minsize=round(self.WIDTH * ctk.ScalingTracker.get_widget_scaling(w)))
+        self.lines = []
+        for row, (size, color, bold, pady, height) in enumerate((
+                (11, C["green"], True, (18, 0), 18), (17, C["text"], True, 0, 28), (12, C["sub"], False, (2, 12), 18))):
+            lb = ctk.CTkLabel(box, text="", font=font(size, bold), text_color=color, height=height, justify="left",
+                              anchor="w", wraplength=self.WIDTH - 40)
+            lb.grid(row=row, column=0, sticky="ew", padx=20, pady=pady)
+            self.lines.append(lb)
+        self.bar = ctk.CTkProgressBar(box, height=6, corner_radius=3, fg_color=C["field"], progress_color=C["green"])
+        self.bar.grid(row=3, column=0, sticky="ew", padx=20, pady=(2, 20))
+        btns = self.btns = ctk.CTkFrame(box, fg_color="transparent")
+        btns.grid(row=4, column=0, sticky="ew", padx=20, pady=(0, 18))
+        btns.grid_columnconfigure(1, weight=1)
+        self.btn_new = ghost_button(btns, "What's new", self.whats_new)
+        self.btn_new.grid(row=0, column=0)
+        self.btn_main = ctk.CTkButton(btns, text="", command=lambda: self._do(), height=36, corner_radius=18,
+                                      fg_color=C["green"], hover_color=C["green_hover"], text_color="#000000",
+                                      font=font(14, True))
+        self.btn_main.grid(row=0, column=2)
+        self._placed = False
+        self._do = self.close
+        if app.release:
+            self._offer()
+        else:
+            self._look()
+        w.after(100, w.grab_set)
+
+    def _say(self, head: str, title: str, text: str, button: str = "", do=None, color: str | None = None,
+             bar: bool = False) -> None:
+        for lb, t in zip(self.lines, (head, title, text)):
+            lb.configure(text=t)
+        self.lines[0].configure(text_color=color or C["green"])
+        for w, on in ((self.btns, bool(button)), (self.bar, bar), (self.btn_new, bool(self.app.release))):
+            (w.grid if on else w.grid_remove)()
+        if button:
+            self.btn_main.configure(text=button)
+            self._do = do
+        self.win.update_idletasks()  # as large as its content
+        sc = ctk.ScalingTracker.get_window_scaling(self.win)
+        w, h = (math.ceil(v / sc) + 40 for v in (self.box.winfo_reqwidth(), self.box.winfo_reqheight()))
+        if self._placed:  # it stays where it was moved to
+            self.win.geometry(f"{w}x{h}")
+        else:
+            self._placed = True
+            place_over(self.win, self.app.root, w, h)
+
+    def _look(self) -> None:
+        self._say("ONE MOMENT", "Looking for a new version", "Asking GitHub…", "Close", self.close)
+
+        def done(ok: bool) -> None:
+            if not self.win.winfo_exists():
+                return
+            if self.app.release:
+                self._offer()
+            elif ok:
+                self._say("UP TO DATE", f"{brand.NAME} v{__version__}", "This is the newest version.", "Close", self.close)
+            else:
+                self._say("OFFLINE", "GitHub can't be reached", "Check your internet connection and try again.",
+                          "Try again", self._look, C["amber"])
+
+        self.app.look_for_update(done)
+
+    def _offer(self) -> None:
+        r = self.app.release
+        text = f"You have v{__version__}. Your settings and login stay as they are."
+        if self.home:
+            self._say("UPDATE AVAILABLE", f"{brand.NAME} v{r.version}", text + f" The download is {r.size / 1e6:.0f} MB; "
+                      "then the app closes for a few seconds and starts again.", "Update", self._install)
+        else:  # nothing here that could be replaced
+            why = (f" The program isn't called {appupdate.EXE} any more, so it can't replace itself: get"
+                   if getattr(sys, "frozen", False) else " This copy runs from its source code, so get")
+            self._say("UPDATE AVAILABLE", f"{brand.NAME} v{r.version}", text + why + " the new one from GitHub.",
+                      "Open GitHub", self.whats_new)
+
+    def _install(self) -> None:
+        self.app.updating = True
+        self.job = appupdate.Job(self.app.release, self.home)
+        self.bar.set(0)
+        self._say("PLEASE WAIT", "Downloading", "The app goes on working meanwhile.", bar=True)
+        self.job.start()
+        self._tick()
+
+    def _tick(self) -> None:
+        job = self.job
+        if not self.win.winfo_exists():
+            return
+        if not job.done:
+            step, share = job.step, job.share
+            self.lines[1].configure(text=step if share is None else f"{step}  ·  {share:.0%}")
+            self.bar.set(1 if share is None else share)
+            self.win.after(120, self._tick)
+            return
+        self.job, self.app.updating = None, False
+        if job.error:
+            self._say("NOT DONE", "That didn't work", f"{job.error}\n\nNothing has changed: you still have v{__version__}.",
+                      "Back", self._offer, C["amber"])
+        else:
+            self.app.quit()
+
+    def whats_new(self) -> None:
+        webbrowser.open(self.app.release.page)
+
+    def close(self) -> None:
+        if self.job:  # not halfway through
+            return
+        try:
+            self.win.grab_release()
+        except tk.TclError:
             pass
         self.win.destroy()
 
@@ -3285,7 +3882,8 @@ class KeyboardSoftware:
         self.m_old.grid(row=1, column=0, sticky="ew", padx=(0, 10))
         self.btn_old = ghost_button(old, "Restore", self.restore)
         self.btn_old.grid(row=1, column=1, sticky="e")
-        self.files: dict[str, Path] = {}
+        self.files: dict[str, Path] = {}  # by what the menu calls them
+        self._placed = False
         self.ask = None          # what the next click on the main button does, when it is asked for confirmation
         self._shown = None
         self.best, self.look = updater.BUNDLED, "looking"  # the newest firmware known; looking, found or offline
@@ -3327,12 +3925,25 @@ class KeyboardSoftware:
         if left:
             self.btn_save.configure(text=left)
 
+    @staticmethod
+    def _names(files: list[Path]) -> dict[str, Path]:
+        """Short enough for the menu: "2026-12-28 13.39.34 Pepinot v0.7.0-alpha" is "2026-12-28 13:39  v0.7.0-alpha"."""
+        out: dict[str, Path] = {}
+        for p in files:
+            m = re.fullmatch(rf"([\d-]+) (\d\d)\.(\d\d)\.(\d\d) (?:{brand.FIRMWARE} )?(.+)", p.stem)
+            name = f"{m[1]} {m[2]}:{m[3]}  {m[5]}" if m else p.stem
+            if name in out and m:
+                name = f"{m[1]} {m[2]}:{m[3]}:{m[4]}  {m[5]}"
+            name = fit(name, font(13), 250)
+            out[name if name not in out else p.stem] = p
+        return out
+
     def _idle(self) -> None:
         """The start page. Redrawn when the keyboard comes or goes."""
         self.ask = None
         now, new = self.on_it(), f"{brand.FIRMWARE} {updater.version_name(self.best.version)}"
         self._shown = now
-        self.files = {p.stem: p for p in updater.backups()}
+        self.files = self._names(updater.backups())
         self.m_old.configure(values=list(self.files) or ["-"])
         if self.files and self.m_old.get() not in self.files:
             self.m_old.set(next(iter(self.files)))
@@ -3356,14 +3967,20 @@ class KeyboardSoftware:
             self._say("UPDATE AVAILABLE", f"Update to {new}",
                       f"On the keyboard now: {now}. It is saved first, so you can always go back to it. "
                       "This takes about half a minute."
-                      + (" The new version is downloaded from GitHub." if self.best.url else ""))
+                      + (" The new version is downloaded from GitHub." if self.best.url else "")
+                      + ("" if self.app.cfg.rgb else " It hasn't been tried on the keyboard with only green lights yet; "
+                                                     "if something is wrong, restore the backup."))
             self._buttons("Update", "Back up now", old=True)
 
     def _place(self) -> None:
         self.win.update_idletasks()  # as large as its content
         sc = ctk.ScalingTracker.get_window_scaling(self.win)
-        place_over(self.win, self.app.root, math.ceil(self.box.winfo_reqwidth() / sc) + 40,
-                   math.ceil(self.box.winfo_reqheight() / sc) + 40)
+        w, h = (math.ceil(v / sc) + 40 for v in (self.box.winfo_reqwidth(), self.box.winfo_reqheight()))
+        if self._placed:  # it stays where it was moved to
+            self.win.geometry(f"{w}x{h}")
+        else:
+            self._placed = True
+            place_over(self.win, self.app.root, w, h)
 
     # ---- what it does ----
 
@@ -3457,7 +4074,7 @@ class KeyboardSoftware:
             if job.uf2 is None:
                 text = "What is on the keyboard is saved." if job.saved else "The keyboard's chip is empty."
             elif job.expect:
-                text = "The keyboard is updated. If the volume knob is off, press Calibrate next to Volume knob."
+                text = "The keyboard is updated. If the volume knob is off, press Calibrate in the settings."
             else:
                 text = "The backup is on the keyboard again."
             self._say("DONE", now, text + kept)
@@ -3491,6 +4108,7 @@ class Tray:
         post = app._results.put  # run callbacks on the Tk thread
         menu = pystray.Menu(
             pystray.MenuItem(f"Open {brand.NAME}", lambda: post(app.show), default=True),
+            pystray.MenuItem("Look for updates", lambda: post(app.app_update)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quit", lambda: post(app.quit)),
         )
@@ -3523,10 +4141,13 @@ class Tray:
             log.debug("tray icon: %s", e)
 
     def set_tooltip(self, text: str) -> None:
-        text = text[:120]  # Windows limit is 127
-        if text != self._tip:
+        text = text.encode("utf-16-le", "ignore")[:240].decode("utf-16-le", "ignore")  # Windows takes 127 units;
+        if text != self._tip:                                                          # an emoji is two of them
             self._tip = text
-            self.icon.title = text
+            try:
+                self.icon.title = text
+            except Exception as e:  # noqa: BLE001
+                log.debug("tray tooltip: %s", e)
 
     def hint_once(self) -> None:
         if not self._hinted:
@@ -3558,14 +4179,27 @@ def _guard_dpi_scaling() -> None:
 
     tracker.get_window_dpi_scaling = classmethod(safe)
 
+    # On a screen with another scale customtkinter puts every widget in its place again, also those hidden for now.
+    base = ctk.CTkBaseClass
+    scale = base._set_scaling
 
-WINDOW_H = 1150  # logical px the window needs at most, title bar included
+    def keep_hidden(self, *args, **kw) -> None:
+        hidden = not self.winfo_manager()
+        scale(self, *args, **kw)
+        if hidden and self.winfo_manager() == "grid":
+            self.grid_remove()
+
+    base._set_scaling = keep_hidden
 
 
-def _fit_to_screen(root) -> None:
+WINDOW_H = 1180 if brand.PUBLIC else 1150  # logical px the window needs at most, title bar included
+
+
+def _fit_to_screen(root, pos: list | None = None) -> None:
     """The window can't be made smaller by hand, so on a low screen everything in it is drawn smaller."""
-    left, top, right, bottom = motion.work_area(_top(root))
-    room = (bottom - top) / ctk.ScalingTracker.get_window_dpi_scaling(root)
+    there = motion.screen_at(int(pos[0]) + 290, int(pos[1]) + 16) if pos else None  # where it will open
+    area, scale = there or (motion.work_area(_top(root)), ctk.ScalingTracker.get_window_dpi_scaling(root))
+    room = (area[3] - area[1]) / scale
     if room < WINDOW_H:
         size = max(0.6, room / WINDOW_H)
         log.info("Low screen (%d px): drawing the window at %d %%", room, size * 100)
@@ -3575,6 +4209,8 @@ def _fit_to_screen(root) -> None:
 
 def _place_window(root, pos: list | None) -> None:
     """Where it was last time, or in the middle of the screen."""
+    tk.Wm.wm_geometry(root, "")  # as large as its content: _fit_to_screen makes customtkinter hold the size
+    root._set_scaled_min_max()   # it had while still empty
     root.update_idletasks()
     w, h = root.winfo_reqwidth(), root.winfo_reqheight()
     if not (pos and motion.on_a_screen(int(pos[0]) + w // 2, int(pos[1]) + 16)):
@@ -3596,7 +4232,7 @@ def run(service: Service, start_hidden: bool = False, instance=None) -> None:
     root = ctk.CTk()
     # Errors in button/menu callbacks are otherwise printed to a console pythonw doesn't have.
     root.report_callback_exception = lambda exc, val, tb: log.error("Error in the window", exc_info=(exc, val, tb))
-    _fit_to_screen(root)
+    _fit_to_screen(root, service.config.window_pos)
     app = App(root, service)
     _place_window(root, service.config.window_pos)
     try:
@@ -3607,7 +4243,7 @@ def run(service: Service, start_hidden: bool = False, instance=None) -> None:
     root.protocol("WM_DELETE_WINDOW", app.hide if app.tray else app.quit)
     if instance is not None:
         instance.on_show = lambda: app._results.put(app.show)
-    if start_hidden and app.tray:
+    if start_hidden and app.tray and not (instance is not None and instance.asked):
         root.withdraw()
     root.mainloop()
     if app.tray:

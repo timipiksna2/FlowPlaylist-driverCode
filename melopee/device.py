@@ -20,7 +20,8 @@ ACK_TEXT = "request finnished"  # sic: exactly what the original app sends
 
 # Order of bytes 0..5 in the input report.
 BUTTONS = ("like", "multi", "playlist", "previous", "pause", "next")
-DEBOUNCE_S = 0.15
+DEBOUNCE_S = 0.15       # the original firmware reports every bounce of the contacts
+DEBOUNCE_OWN_S = 0.04   # ours has filtered them already: a really fast double press must count
 
 
 class Disconnected(Exception):
@@ -221,8 +222,9 @@ class Keyboard:
         if self.fw_version >= 7 and len(data) > 25:
             self.watchdog_reset = data[25] == 1
         new = [1 if b else 0 for b in data[: len(BUTTONS)]]
+        pause = DEBOUNCE_OWN_S if self.fw_version >= 2 else DEBOUNCE_S
         for i, (old, cur) in enumerate(zip(self._buttons, new)):
-            if cur and not old and now - self._last_press[i] >= DEBOUNCE_S:
+            if cur and not old and now - self._last_press[i] >= pause:
                 self._last_press[i] = now
                 events.append(("button", BUTTONS[i]))
         self._buttons = new

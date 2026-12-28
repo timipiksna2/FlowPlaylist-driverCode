@@ -18,6 +18,7 @@ import logging.handlers
 import socket
 import sys
 import threading
+from pathlib import Path
 
 from . import __version__, brand
 from .config import APP_DIR, LOG_PATH, Config, bring_over
@@ -34,6 +35,7 @@ class SingleInstance:
 
     def __init__(self) -> None:
         self.on_show = None
+        self.asked = False  # to show the window before there was one
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             self._sock.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
@@ -55,8 +57,10 @@ class SingleInstance:
             with conn:
                 conn.settimeout(2)  # a connection that says nothing must not block the next one
                 try:
-                    if conn.recv(16) == b"show" and self.on_show:
-                        self.on_show()
+                    if conn.recv(16) == b"show":
+                        self.asked = True
+                        if self.on_show:
+                            self.on_show()
                 except OSError:
                     pass
 
@@ -105,7 +109,14 @@ def main() -> None:
     ap.add_argument("--minimized", action="store_true", help="start hidden in the system tray")
     ap.add_argument("--headless", action="store_true", help="run without any window or tray icon")
     ap.add_argument("--debug", action="store_true", help="verbose logging")
+    ap.add_argument("--finish-update", nargs=2, metavar=("PID", "FOLDER"), help=argparse.SUPPRESS)
     args = ap.parse_args()
+
+    if args.finish_update:  # started by the version before this one, see appupdate.py
+        from . import appupdate
+        setup_logging(args.debug)
+        appupdate.finish(int(args.finish_update[0]), Path(args.finish_update[1]))
+        return
 
     instance = SingleInstance()
     if not instance.primary:

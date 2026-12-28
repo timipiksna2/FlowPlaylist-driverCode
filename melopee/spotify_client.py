@@ -118,6 +118,7 @@ class SpotifyClient:
         # A plain Session = no urllib3 retry adapter. spotipy's default one obeys Retry-After
         # on 429 replies and can sleep for minutes, silently freezing everything.
         self.sp = spotipy.Spotify(auth_manager=self.auth, requests_session=requests.Session(), requests_timeout=8)
+        self._token_lock = threading.Lock()
         self._user_name: str | None = None
         self._user_id: str | None = None
         self.user_image: str | None = None
@@ -138,15 +139,18 @@ class SpotifyClient:
         """True if a usable token is cached (refreshing it if needed).
         A revoked refresh token deletes the cache instead of crashing (the original app's bug).
         Network errors propagate so a flaky connection does not log you out."""
-        token = self.auth.cache_handler.get_cached_token()
-        if not token:
-            return False
-        try:
-            return self.auth.validate_token(token) is not None
-        except SpotifyOauthError as e:
-            log.warning("Stored login is no longer valid (%s); please log in again", e)
-            self.logout()
-            return False
+        with self._token_lock:  # a refresh token works once: two threads must not both use it
+            token = self.auth.cache_handler.get_cached_token()
+            if not token:
+                return False
+            try:
+                return self.auth.validate_token(token) is not None
+            except SpotifyOauthError as e:
+                if e.error not in ("invalid_grant", "invalid_client", "login_required"):
+                    raise requests.ConnectionError(f"Spotify's login server: {e}") from e  # its trouble, not ours
+                log.warning("Stored login is no longer valid (%s); please log in again", e)
+                self.logout()
+                return False
 
     def login(self, stop: threading.Event | None = None) -> str:
         """Opens the browser and waits for the redirect on 127.0.0.1. Blocks; run in a thread.

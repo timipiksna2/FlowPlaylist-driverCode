@@ -113,6 +113,7 @@ class Config:
     multi_mode: str = "play_playlist"
     volume_mode: str = "system"
     poll_seconds: float = 1.0
+    kind_chosen: bool = False       # which keyboard it is was asked (at the first start) or set
     rgb: bool = True                # False: the older keyboard, whose green lights no software can change
     led_mode: str = "rainbow"
     led_color: str = brand.ACCENT
@@ -152,6 +153,10 @@ class Config:
     knob_fw: list | None = None
     tray_animation: bool = True     # tray icon shows moving bars while music plays
     audio_graph: bool = True        # the window shows the music's spectrum under Now Playing
+    update_check: bool = True       # look for a new version of the app once a day (the downloaded program only)
+    update_found: str = ""          # a newer version that wasn't installed yet
+    update_checked_at: float = 0.0  # when it last did (Unix time)
+    on_top: bool = False            # the window stays in front of all others (the pin at the top)
     guide_open: bool = False        # the Guide drawer was open when the app last closed
     custom_colors: list = dataclasses.field(default_factory=list)  # colours picked with "Custom...", newest first
     fx_brightness: int = 80         # brightness of effect flashes (0..100)
@@ -203,6 +208,8 @@ class Config:
         known = {f.name for f in dataclasses.fields(cls)}
         cfg = cls(**{k: v for k, v in data.items() if k in known})
         cfg._repair()
+        if "kind_chosen" not in data:  # set up with an older version: that keyboard has been working
+            cfg.kind_chosen = bool(cfg.client_id)
         if data.get("config_version", 1) < 2:
             cfg.text_cyrillic = "auto"  # 'latin' was the old default, not a choice
         return cfg

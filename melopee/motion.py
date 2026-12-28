@@ -175,6 +175,18 @@ def work_area(hwnd: int) -> tuple[int, int, int, int]:
     return r.left, r.top, r.right, r.bottom
 
 
+def screen_at(x: int, y: int) -> tuple[tuple[int, int, int, int], float] | None:
+    """(work area, scale) of the screen with this point, or None."""
+    monitor = user32.MonitorFromPoint(wt.POINT(x, y), 0)
+    if not monitor:
+        return None
+    info = _MonitorInfo(ctypes.sizeof(_MonitorInfo))
+    user32.GetMonitorInfoW(monitor, ctypes.byref(info))
+    r, dx, dy = info.rcWork, wt.UINT(), wt.UINT()
+    ctypes.windll.shcore.GetDpiForMonitor(wt.HMONITOR(monitor), 0, ctypes.byref(dx), ctypes.byref(dy))
+    return (r.left, r.top, r.right, r.bottom), (dx.value or 96) / 96
+
+
 def on_a_screen(x: int, y: int) -> bool:
     return bool(user32.MonitorFromPoint(wt.POINT(x, y), 0))
 
@@ -319,6 +331,12 @@ class Stage:
         if run:
             run.stop()
 
+    def end(self, inside) -> None:
+        """No animation in this widget any more: it is about to move, and the layer isn't cut off at its edges."""
+        if self._run and f"{self._run.area}.".startswith(f"{inside}."):
+            self.stop()
+            self.hide()
+
     # ---- inside ----
 
     def _play(self, area, change, make, below=None, above=None, picture_new=True) -> None:
@@ -362,13 +380,17 @@ class Stage:
 
     def _cover(self, area, top: int, cut: int) -> Surface:
         """Shows the page as it looks now in the layer, and returns the picture."""
-        run, self._run = self._run, None
+        run, self._run, mixed = self._run, None, None
         if run:
             run.stop()
             if run.area is area and run.frame is not None and run.size() == (run.frame.w, run.frame.h):
-                self.show(run.frame, *run.place())  # still sliding: go on from what is on the screen
-                return run.frame
-        old = self._grab(area, top, cut)
+                # still sliding: go on from what is on the screen
+                if (run.top, run.cut) == (top, cut):
+                    self.show(run.frame, *run.place())
+                    return run.frame
+                mixed = self._grab(area, top, cut)  # another part of the page this time
+                mixed.draw(run.frame, 0, run.top - top)
+        old = mixed or self._grab(area, top, cut)
         x, y = self._pos(area)
         self.show(old, x, y + top)
         return old

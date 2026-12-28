@@ -65,7 +65,7 @@ kernel32.GetModuleHandleW.restype = wt.HMODULE
 
 
 class PowerWatcher:
-    """Calls on_event('sleep' | 'resume' | 'shutdown' | 'display_off' | 'display_on') on its own thread.
+    """Calls on_event('sleep' | 'resume' | 'resume_user' | 'shutdown' | 'display_off' | 'display_on') on its own thread.
     The callback must finish quickly; for 'sleep' and 'shutdown' Windows waits for it."""
 
     def __init__(self, on_event: Callable[[str], None]) -> None:
@@ -92,8 +92,10 @@ class PowerWatcher:
         if msg == WM_POWERBROADCAST:
             if wparam == PBT_APMSUSPEND:
                 self._emit("sleep")
-            elif wparam in (PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND):
+            elif wparam == PBT_APMRESUMEAUTOMATIC:  # also when Windows wakes up by itself at night
                 self._emit("resume")
+            elif wparam == PBT_APMRESUMESUSPEND:  # somebody is there
+                self._emit("resume_user")
             elif wparam == PBT_POWERSETTINGCHANGE and lparam:
                 s = ctypes.cast(lparam, ctypes.POINTER(POWERBROADCAST_SETTING)).contents
                 self._emit("display_off" if s.Data == 0 else "display_on")

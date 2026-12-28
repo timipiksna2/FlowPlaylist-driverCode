@@ -17,7 +17,7 @@ import requests
 from spotipy.exceptions import SpotifyException
 from spotipy.oauth2 import SpotifyOauthError
 
-from . import brand, mediakeys, spotify_window
+from . import brand, mediakeys, old_driver, spotify_window
 from .knob import calibrate
 from .spectrum import Spectrum
 from . import picture
@@ -43,7 +43,10 @@ ASLEEP_MAX_S = 600      # no polling after a sleep event, unless no resume came 
 STALL_S = 20.0          # watchdog: log a stack trace if a thread is stuck this long
 MAX_BACKOFF_S = 3600    # honour Spotify's Retry-After (poking it early can make the block longer)
 OWN_TOGGLE_S = 1.5      # this soon after our own play/pause, trust it over Spotify's (slower) answer
-LIKE_DOUBLE_S = 0.5     # second Like press within this time on the same song = unlike
+VOLUME_GAP_S = 0.3      # Spotify volume: at most one request in this time while the knob turns
+VOLUME_KEEP_S = 20       # a knob turn that could not be sent is worth sending this long; later it would only surprise
+VOLUME_HOLD_S = 5.0     # ... and none for this long after Spotify refused one
+LIKE_DOUBLE_S = 0.6     # second Like press within this time on the same song = unlike
 KEY_INDEX = {"like": 0, "multi": 1, "playlist": 2, "previous": 3, "pause": 4, "next": 5}
 FX_FRAME_S = 0.04       # effect animation: ~25 frames per second
 WAVE_STEP_S = 0.07      # wave effect: delay from one key to the next
@@ -111,7 +114,7 @@ class Service:
         self.status: dict = {
             "keyboard": False, "spotify": "Not set up", "user": None,
             "title": "", "artist": "", "playing": False, "image_url": None,
-            "knob": None, "last_button": None, "last_button_at": 0.0, "avatar_url": None,
+            "old_driver": False, "knob": None, "last_button": None, "last_button_at": 0.0, "avatar_url": None,
         }
 
         self._client: SpotifyClient | None = None
@@ -125,6 +128,7 @@ class Service:
         self._net_until = 0.0      # no connection: next try
         self._like_was = config.shows_liked
         self._stats_asked = 0.0
+        self._ask_state = False
         self._wd_logged = False
         self._last_pb: Playback | None = None
         self._last_pb_at = 0.0
@@ -132,15 +136,20 @@ class Service:
         self._title_retries = 0
         self._toggled_at = float("-inf")  # when the app itself last played or paused
         self._pending_volume: int | None = None
+        self._volume_at = float("-inf")   # last request
+        self._volume_hold_until = 0.0
+        self._volume_held: int | None = None  # what the knob says, for when a device is there again
+        self._volume_held_at = 0.0
         self._volume_lock = threading.Lock()
         self._threads: list[threading.Thread] = []
         self._beats: dict[str, float] = {}
         self._lights_sent: tuple[str, int] | None = None
-        self._last_like: tuple[float, str] | None = None
+        self._last_like: tuple[float, str, str | None] | None = None  # when, the song, Spotify's window title
         self._fx: list[dict] = []  # running colour flashes
         self._fx_lock = threading.Lock()
         self._fx_frame_at = 0.0
         self._fx_running = False
+        self._fx_level = 0  # brightness the keyboard has during an effect
         self.spectrum = Spectrum(32)  # shared with the window's visualizer
         self._music = [0.0] * 6
         self._mgain = [0.03] * 6
@@ -154,6 +163,7 @@ class Service:
         self._progress_style_sent: tuple | None = None
         self._liked_at: tuple = (None, 0.0)  # (track id, when it was checked)
         self._dark = False  # lights and display blanked (PC asleep / shutting down / screen off)
+        self._screen_off = False  # the PC's monitor
         self._power = None
         self._idents: dict[str, int] = {}
         self._active_at = time.monotonic()  # last time music played or a key was pressed
@@ -196,6 +206,9 @@ class Service:
         for t in self._threads:
             t.join(timeout=3)
         try:
+            if self.kb.connected and not self._dark:  # not the last frame of an animation
+                self._lights_sent = None
+                self._sync_lights()
             if self.kb.connected and self.kb.fw_version >= 7:
                 self.kb.goodbye()
         except Disconnected:
@@ -304,6 +317,9 @@ class Service:
                 self._render_lights()
                 self._sync_knob()
                 self._sync_progress_style()
+                if self._ask_state:
+                    self._ask_state = False
+                    self.kb.send("1", "")
                 events = self.kb.read_events(30)
             except Disconnected:
                 continue
@@ -390,6 +406,9 @@ class Service:
             bright = 0
         want = (kind, payload, bright)
         if want != self._lights_sent:
+            if self._fx_level > bright and kind != "none":  # an effect was brighter: down first, or the keys flare up for a moment
+                self.kb.set_brightness(bright)
+            self._fx_level = 0
             if kind == "keys":
                 self.kb.set_key_colors([led_gamma(c) for c in payload])
                 self.kb.set_brightness(bright)
@@ -551,8 +570,13 @@ class Service:
         self.spectrum.want("lights", music and bool(self.status.get("playing")))
         fire = self.config.led_mode == "fire" and animated
         dimmed = any(v < 100 for v in self.config.led_key_bright)
-        animate = music or fire or (self.config.led_mode == "rainbow"
-                                    and (self.like_color() is not None or dimmed) and animated)
+        cfg = self.config
+        # The keyboard's own rainbow is somewhere else in its cycle than the app's, so changing over for each
+        # effect made all keys jump: with effects on, the app draws the rainbow all the time.
+        effects = cfg.reactive_keys or "none" not in (cfg.play_effect, cfg.pause_effect)
+        effects = effects or cfg.play_effect != cfg.pause_effect
+        animate = music or fire or (cfg.led_mode == "rainbow" and animated
+                                    and (effects or self.like_color() is not None or dimmed))
         if (not active and not animate) or self._dark:
             if self._fx_running:  # an effect just ended: put the normal lights back
                 self._fx_running = False
@@ -563,7 +587,6 @@ class Service:
             return
         self._fx_frame_at = now
         self._fx_running = True
-        cfg = self.config
         b = 0 if cfg.led_mode == "off" else cfg.led_brightness
         fx_b = max(1, cfg.fx_brightness)
         big_b = max(b, fx_b) if active else max(b, 1)  # raise the level only while an effect plays
@@ -595,10 +618,13 @@ class Service:
         if frame == self._last_frame and self._lights_sent == ("fx", big_b):
             return  # nothing changed: don't spam the USB link
         self._last_frame = frame
-        self.kb.set_key_colors(colors)
-        if self._lights_sent != ("fx", big_b):
+        down = self._fx_level > big_b  # an effect was brighter: down first, or the keys flare up for a moment
+        if down:
             self.kb.set_brightness(big_b)
-            self._lights_sent = ("fx", big_b)
+        self.kb.set_key_colors(colors)
+        if self._lights_sent != ("fx", big_b) and not down:
+            self.kb.set_brightness(big_b)
+        self._fx_level, self._lights_sent = big_b, ("fx", big_b)
 
     def knob_percent(self, raw: int) -> int:
         if self.kb.fw_version >= 3:
@@ -634,12 +660,9 @@ class Service:
             self.request_state()
 
     def request_state(self) -> None:
-        """Ask the keyboard for a fresh report (the calibration dialog uses this for live readings)."""
-        try:
-            if self.kb.connected:
-                self.kb.send("1", "")
-        except Disconnected:
-            pass
+        """Ask the keyboard for a fresh report (the calibration dialog uses this for live readings).
+        The keyboard thread does it: the window would have to wait for the USB link."""
+        self._ask_state = True
 
     def _cyrillic_mode(self) -> str:
         mode = self.config.text_cyrillic
@@ -699,14 +722,18 @@ class Service:
         cfg = self.config
         if event in ("sleep", "shutdown"):
             self._asleep_at = time.monotonic()
-        elif event == "resume":
+        elif event.startswith("resume"):
             self._asleep_at = None
             self._net_fail = 0
             self._net_until = 0.0  # a rate limit goes on: time passed while asleep counts for Spotify too
+        elif event.startswith("display"):
+            self._screen_off = event == "display_off"
         if (event in ("sleep", "shutdown") and cfg.off_on_sleep) or (event == "display_off" and cfg.off_on_screen_off):
             if not self._dark:
                 self.go_dark(event)
-        elif event in ("resume", "display_on") and self._dark:
+        elif event in ("resume", "resume_user", "display_on") and self._dark:
+            if event == "resume" and cfg.off_on_screen_off and self._screen_off:
+                return  # Windows woke up by itself and left the monitor off
             self.wake(event)
 
     def go_dark(self, reason: str = "") -> None:
@@ -735,7 +762,10 @@ class Service:
 
     def _watchdog_loop(self) -> None:
         reported: set[str] = set()
-        while not self._stop.wait(5.0):
+        while True:
+            self._look_for_old_driver()
+            if self._stop.wait(5.0):
+                return
             now = time.monotonic()
             for name in ("keyboard", "spotify"):
                 stuck = now - self._beats.get(name, now)
@@ -746,6 +776,16 @@ class Service:
                     frame = sys._current_frames().get(self._idents.get(name, -1))
                     stack = "".join(traceback.format_stack(frame)) if frame else "(no frame)"
                     log.error("Thread %s stuck for %.0f s. Stack:\n%s", name, stuck, stack)
+
+    def _look_for_old_driver(self) -> None:
+        there = old_driver.running()
+        if there != self.status["old_driver"]:
+            self.status["old_driver"] = there
+            if there:
+                log.warning("The original driver (FlowPlaylist, hid_control.exe) is running too: every key press "
+                            "is handled twice. It should be uninstalled.")
+            else:
+                log.info("The original driver (hid_control.exe) is no longer running")
 
     # ---- Spotify thread ---------------------------------------------------
 
@@ -830,10 +870,6 @@ class Service:
         """Call fn, turning Spotify/network errors into a short keyboard message."""
         try:
             fn(*args)
-            if self._net_fail:
-                log.info("Back online after %d failed tries", self._net_fail)
-                self._net_fail = 0
-                self._net_until = 0.0
         except Disconnected:
             pass
         except NoDevice:
@@ -845,6 +881,8 @@ class Service:
         except SpotifyException as e:
             log.warning("Spotify error %s %s: %s", e.http_status, getattr(e, "reason", ""), e.msg)
             reason = (getattr(e, "reason", None) or "").upper()
+            if self.status.get("user") is None and e.http_status != 429:  # it doesn't even say who is logged in
+                self.status["spotify"] = "Offline" if (e.http_status or 0) >= 500 else "Refused"
             if e.http_status == 429:
                 self._rate_limited(e)
                 if args:
@@ -923,13 +961,37 @@ class Service:
                                progress_ms=pb.progress_ms, duration_ms=pb.duration_ms,
                                progress_at=time.monotonic())
 
+    def _online(self) -> None:
+        """Spotify has answered: ask at the normal pace again."""
+        if self._net_fail:
+            log.info("Back online after %d failed tries", self._net_fail)
+        self._net_fail = 0
+        self._net_until = 0.0
+
     def _poll(self) -> None:
         sp = self._ready_client()
         if sp is None:
             self._set_track(None)
+            self.status["liked"] = None
             self._show("Log in via the app", brand.NAME)
+            self._send_progress(0, 0, False)
             return
         pb = sp.playback()
+        self._online()
+        if self._volume_held is not None and time.monotonic() - self._volume_held_at > VOLUME_KEEP_S:
+            self._volume_held = None
+        if pb is not None and self._volume_held is not None:  # a device is there again
+            self._volume_hold_until = 0.0
+            with self._volume_lock:
+                if self._pending_volume is None and self.config.volume_mode == "spotify":
+                    self._pending_volume = self._volume_held
+                    self._actions.put(("volume", None))
+            self._volume_held = None
+        was = self._last_pb
+        if (pb and was and pb.uri == was.uri and pb.is_playing != was.is_playing
+                and time.monotonic() - self._toggled_at < OWN_TOGGLE_S):  # it hasn't noticed our own key press yet
+            pb = dataclasses.replace(pb, is_playing=was.is_playing)
+            self._next_poll = min(self._next_poll, time.monotonic() + OWN_TOGGLE_S)
         if pb is None or not (pb.title or pb.artist):
             self._set_track(None)
             self._show("", "")
@@ -1041,6 +1103,8 @@ class Service:
             pb = sp.playback()
         if not sure and pb is not None:
             self._last_pb, self._last_pb_at = pb, time.monotonic()
+            self.status.update(progress_ms=pb.progress_ms, duration_ms=pb.duration_ms, playing=pb.is_playing,
+                               progress_at=time.monotonic())
         play = not (pb and pb.is_playing)
         try:
             sp.play() if play else sp.pause()
@@ -1066,20 +1130,56 @@ class Service:
     def _played(self, playing: bool) -> None:
         """Record the new state right away, so a quick second press toggles back
         instead of reusing the state from before the first press."""
-        if self._last_pb is not None:
-            self._last_pb = dataclasses.replace(self._last_pb, is_playing=playing)
-        self._last_pb_at = self._toggled_at = time.monotonic()
         st = self.status
         if st.get("playing") and st.get("duration_ms"):  # keep the song position right across the toggle
             st["progress_ms"] = min(st["duration_ms"], st.get("progress_ms", 0)
                                     + int((time.monotonic() - st.get("progress_at", time.monotonic())) * 1000))
-        st["progress_at"] = time.monotonic()
+        st["progress_at"] = self._last_pb_at = self._toggled_at = time.monotonic()
+        if self._last_pb is not None:
+            self._last_pb = dataclasses.replace(self._last_pb, is_playing=playing,
+                                                progress_ms=st.get("progress_ms") or self._last_pb.progress_ms)
+            try:  # the time on the keyboard stops or goes on with the key press
+                self._send_progress(self._last_pb.progress_ms, self._last_pb.duration_ms, playing)
+            except Disconnected:
+                pass
         self.status["playing"] = playing
         self._action_text("Playing" if playing else "Paused")
         self.play_effect(playing)
 
+    def _send_volume(self, again: bool) -> None:
+        """The knob's newest value to Spotify. A quick turn makes dozens of steps a second and every request
+        counts against Spotify's limit, also refused ones. again: a value kept from before."""
+        self._stop.wait(max(0.0, self._volume_at + VOLUME_GAP_S - time.monotonic()))
+        # Take the value before anything can return early: while one is left pending, the
+        # keyboard thread queues no new volume action and the knob would stay dead.
+        with self._volume_lock:
+            value, self._pending_volume = self._pending_volume, None
+        now = time.monotonic()
+        if value is None:
+            return
+        if now < max(self._backoff_until, self._volume_hold_until):
+            self._volume_held, self._volume_held_at = value, now
+            return
+        try:
+            sp = self._ready_client()
+            if sp is None:
+                return
+            self._volume_at = now
+            sp.set_volume(value)
+            self._online()
+            self._volume_held = None
+        except (NoDevice, SpotifyException, requests.RequestException) as e:
+            self._volume_hold_until = now + VOLUME_HOLD_S
+            locked = getattr(e, "http_status", None) == 403  # this device won't take any value
+            self._volume_held, self._volume_held_at = None if again or locked else value, now
+            if self._volume_held is not None:
+                self._next_poll = min(self._next_poll, self._volume_hold_until)
+            raise
+
     def _do_action(self, action: str, pressed_at: float | None = None) -> None:
         if action in MEDIA_ACTIONS:  # these work whatever state Spotify's side is in
+            if action != "pause":
+                self._last_like = None  # another song: the next Like is for that one
             try:
                 sp = None if self.paused_for() else self._ready_client()
             except (SpotifyException, SpotifyOauthError, requests.RequestException) as e:
@@ -1087,38 +1187,42 @@ class Service:
             else:
                 self._media(sp, action)
             return
-        value = None
         if action == "volume":
-            # Take the value before anything can return early: while one is left pending, the
-            # keyboard thread queues no new volume action and the knob would stay dead.
-            with self._volume_lock:
-                value, self._pending_volume = self._pending_volume, None
+            self._send_volume(again=pressed_at is None)
+            return
         if time.monotonic() < self._backoff_until:
-            if action != "volume":
-                self._notify("Spotify busy")
+            self._notify("Spotify busy")
             return
         sp = self._ready_client()
         if sp is None:
-            if action != "volume":
-                self._notify("Log in first")
+            self._notify("Log in first")
             return
         cfg = self.config
-
-        if action == "volume":
-            if value is not None:
-                sp.set_volume(value)
-            return
 
         if action == "multi" and cfg.multi_mode == "play_playlist":
             if not cfg.play_playlist_id:
                 self._notify("No playlist set")
                 return
             sp.play_context(f"spotify:playlist:{cfg.play_playlist_id}")
+            self._online()
             self._notify("Playing playlist")
+            return
+
+        now = pressed_at or time.monotonic()  # time of the key press, not of handling it
+        if action == "like" and self._last_like and now - self._last_like[0] < LIKE_DOUBLE_S \
+                and self._last_like[2] == self._window_title:
+            _, tid, _ = self._last_like  # pressed twice quickly: undo, without asking first what is playing
+            self._last_like = None
+            sp.unlike(tid)
+            self._online()
+            self._set_liked(tid, False)
+            log.info("unliked")
+            self._notify("Unliked")
             return
 
         # The rest need to know what is playing right now.
         pb: Playback | None = sp.playback()
+        self._online()
         if action == "multi":
             if pb is None:
                 self._notify("Nothing playing")
@@ -1130,18 +1234,14 @@ class Service:
                 sp.set_repeat(new)
                 self._notify(REPEAT_TEXT[new])
         elif action == "like":
-            now = pressed_at or time.monotonic()  # time of the key press, not of handling it
             if pb is None or not pb.track_id:
                 self._notify("Nothing playing")
-            elif self._last_like and self._last_like[1] == pb.track_id and now - self._last_like[0] < LIKE_DOUBLE_S:
-                sp.unlike(pb.track_id)  # pressed twice quickly: undo
-                self._set_liked(pb.track_id, False)
-                self._last_like = None
-                self._notify("Unliked")
             else:
-                self._notify("Liked" if sp.like(pb.track_id) else "Already liked")
+                new = sp.like(pb.track_id)
                 self._set_liked(pb.track_id, True)
-                self._last_like = (now, pb.track_id)
+                self._last_like = (now, pb.track_id, self._window_title)
+                log.info("liked" if new else "was liked already")
+                self._notify("Liked" if new else "Already liked")
         elif action == "playlist":
             if not cfg.add_playlist_id:
                 self._notify("No playlist set")

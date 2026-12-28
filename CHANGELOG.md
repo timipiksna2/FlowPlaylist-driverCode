@@ -3,6 +3,23 @@
 The app is in **alpha**: features are still being added and settings may change between versions.
 The keyboard firmware, Pepinot, has its own version (now v0.8.0-alpha). The app shows it in the bottom-right corner.
 
+## 0.31.0-alpha — 2026-12-28
+
+- **Settings** have a place of their own, behind the gear above the tabs: keyboard version (RGB or green lights), knob
+  calibration, keyboard software, start with Windows, animated tray icon and updates.
+- The first start asks which keyboard you have, with RGB or with green lights.
+- Melopee updates itself: *Update to v…* shows at the bottom right when there is a new version. One click downloads it,
+  checks it, and starts the app again. If the files can't be replaced, the old version stays. It looks once a day
+  (you can switch that off) or when you press *Look for updates*.
+- Pressing Like twice to unlike works however fast you press, and at once. The second press counts for 0.6 seconds.
+- The signs of the Multifunction and Playlist keys look like those on the keyboard.
+- The pin at the top right keeps the window in front of all others.
+- *Step by step* in the account card explains how to connect Spotify, with buttons that copy the texts for its form.
+  Right-click > Paste works in the Client ID field.
+- Says so when the keyboard's original driver (FlowPlaylist) is running as well: then every key is answered twice.
+- Many small fixes: a dialog that ended up behind the window, lights that flared up when an effect ended, a knob value sent much later, playlists that didn't load
+  after a lost connection, clearer messages when Spotify refuses the login.
+
 ## 0.30.0-alpha — 2026-12-28
 
 - *Keyboard software*, above the tabs, updates the keyboard to Pepinot with one click, without a driver and

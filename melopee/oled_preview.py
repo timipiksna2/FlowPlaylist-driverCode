@@ -39,7 +39,7 @@ def _mmss(ms: int, minus: bool = False, hours: bool = False) -> str:
 
 def render(style: str, alt: bool, title: str, artist: str, pos_ms: int, len_ms: int,
            show_artist_phase: bool = False, elapsed: bool = True, remaining: bool = True,
-           whole: bool = False) -> Image.Image:
+           whole: bool = False, accents: str = "keep", cyrillic: str = "keep") -> Image.Image:
     img = Image.new("1", (W, H), 0)
     d = ImageDraw.Draw(img)
     d.fontmode = "1"
@@ -48,7 +48,7 @@ def render(style: str, alt: bool, title: str, artist: str, pos_ms: int, len_ms: 
     artist_top = {"hairline": 18, "framed": 16, "dotted": 18}.get(style, 19)  # as in drawTrack()
 
     def txt(x, baseline, s, size):
-        shown = for_display(picture.without_emoji(s), cyrillic="keep")
+        shown = for_display(picture.without_emoji(s), accents, cyrillic)
         is_title = baseline <= 14
         if picture.needed(shown):  # the very picture the keyboard gets
             rows, top = (picture.TITLE, 0) if is_title else (picture.ARTIST, artist_top)
@@ -65,8 +65,8 @@ def render(style: str, alt: bool, title: str, artist: str, pos_ms: int, len_ms: 
     elif style == "framed":
         txt(0, 12, title, 12); txt(0, 25, artist, 9)
         d.rectangle([0, 28, 127, 31], outline=1)
-        if p > 0:
-            d.rectangle([1, 29, round(p * 126), 30], fill=1)
+        if int(p * 126) > 0:
+            d.rectangle([1, 29, int(p * 126), 30], fill=1)
     elif style == "times":
         txt(0, 14, title, 14)
         if alt and show_artist_phase:
@@ -109,8 +109,8 @@ def render(style: str, alt: bool, title: str, artist: str, pos_ms: int, len_ms: 
         txt(0, 14, title, 14); txt(0, 27, artist, 9)
         for x in range(0, 128, 2):
             d.point((x, 31), fill=1)
-        if p > 0:
-            d.rectangle([0, 30, round(p * 128) - 1, 31], fill=1)
+        if int(p * 128) > 0:
+            d.rectangle([0, 30, int(p * 128) - 1, 31], fill=1)
     else:
         txt(0, 14, title, 14); txt(0, 29, artist, 10)
     return img
