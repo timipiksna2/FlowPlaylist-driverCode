@@ -112,7 +112,7 @@ To make the `.exe`: `.venv\Scripts\python -m pip install pyinstaller`, then `.ve
 
 ## Licence and credits
 
-[MIT](LICENSE). The idea, the keyboard and the first software are by [KnedlOF](https://github.com/KnedlOF); Melopee
+[MIT](LICENSE), except for the Melopee logo: all rights reserved. The idea, the keyboard and the first software are by [KnedlOF](https://github.com/KnedlOF); Melopee
 and Pepinot are a new app and firmware that speak the same language. Other people's work in here is listed in
 [THIRD_PARTY.md](THIRD_PARTY.md). Song names, covers and the Spotify logo belong to Spotify and its licensors. The
 pictures on this page show made-up songs.

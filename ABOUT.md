@@ -10,7 +10,7 @@ belong to Spotify and its licensors.
 - Melopee is free and comes as it is, without any warranty. No warranty is made on behalf of Spotify either:
   all implied warranties about Spotify's platform, service and content are excluded, including
   merchantability, fitness for a purpose and non-infringement.
-- You may change Melopee itself (MIT licence), but not modify or make derivative works of Spotify's platform,
+- You may change Melopee itself (MIT licence, which leaves out its logo), but not modify or make derivative works of Spotify's platform,
   service or content, nor decompile, reverse-engineer or disassemble them.
 - The makers of Melopee alone are responsible for it. Spotify and other third parties are not liable for it.
 - Spotify is a third-party beneficiary of these terms and may enforce them.
