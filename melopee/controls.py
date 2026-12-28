@@ -214,6 +214,7 @@ class SegmentedButton(_Moving):
     INSET, PAD = 3, 9       # px around the highlight; px left and right of a label
     FRONT, BACK = 24.0, 17.0  # springs of the two edges
     HELD = 38.0             # both, while it follows the pointer
+    MORPH = 15.0            # options coming and going
 
     def __init__(self, master, values, command=None, height=30, font=None, corner_radius=8, fg_color=None,
                  selected_color=None, unselected_hover_color=None, text_color="#FFFFFF", **_same_as_ctk) -> None:
@@ -228,6 +229,8 @@ class SegmentedButton(_Moving):
         self._pressed_at: int | None = None  # x where the mouse button went down
         self._held = False                # ... and has moved since: the highlight follows it
         self._squeeze = [0.0, 0.0]        # a little smaller while held: [0..1, speed]
+        self._morph: list[float] | None = None  # options come or go: [0..1, speed]
+        self._moves: list[tuple] = []     # ... and for each: (label, edges before, edges after)
         self._make_canvas().place(x=0, y=0, relwidth=1, relheight=1)
         self._cv.bind("<Configure>", lambda e: self._layout())
         self._cv.bind("<Button-1>", self._press)
@@ -263,6 +266,30 @@ class SegmentedButton(_Moving):
     def cget(self, name: str):
         return self._values if name == "values" else super().cget(name)
 
+    def change_values(self, values) -> None:
+        """Other options, for all to see: those that go shrink away, new ones grow, the rest glide over."""
+        before, edges, at = self._values, self._edges, [e[0] for e in self._at]
+        few, many = sorted((before, list(values)), key=len)
+        moving = self._can_move() and bool(at) and self._value in few and [v for v in many if v in few] == few
+        self.configure(values=values)
+        if not moving or before == self._values or not self._edges:
+            return
+
+        def places(options, spots) -> list[tuple[float, float]]:
+            """Where each of the many is; one that isn't there has no width, between its neighbours."""
+            out, x = [], spots[0][0]
+            for v in many:
+                a, b = spots[options.index(v)] if v in options else (x, x)
+                out.append((a, b))
+                x = b
+            return out
+
+        self._moves = list(zip(many, places(before, edges), places(self._values, self._edges)))
+        self._morph, self._morph_of = [0.0, 0.0], (self._value, at)
+        self._at = [[p, 0.0] for p in at]
+        self._draw_now()
+        self._go()
+
     # ---- layout ----
     def _set_scaling(self, *args, **kw) -> None:  # the window moved to a screen with another scale
         super()._set_scaling(*args, **kw)
@@ -282,6 +309,7 @@ class SegmentedButton(_Moving):
         if w < 20 or h < 10:
             return
         self._halt()
+        self._morph = None
         inset = self._px(self.INSET)
         spare = (w - 2 * inset - sum(self._text_w)) / len(self._values)
         self._edges, x = [], float(inset)
@@ -306,7 +334,15 @@ class SegmentedButton(_Moving):
 
     def _advance(self, dt: float) -> bool:
         more = False
-        if self._to:
+        if self._morph:
+            self._morph[:] = motion.spring(*self._morph, 1.0, self.MORPH, dt)
+            more = self._morph[0] < 0.998
+            if not more:
+                self._morph = None
+        if self._morph and self._to and self._value == self._morph_of[0] and not self._held:
+            for edge, a, b in zip(self._at, self._morph_of[1], self._to):  # with its label
+                edge[:] = a + (b - a) * self._morph[0], 0.0
+        elif self._to:
             right = self._to[0] >= self._at[0][0]
             speeds = (self.HELD,) * 2 if self._held else (self.BACK, self.FRONT) if right else (self.FRONT, self.BACK)
             for edge, to, speed in zip(self._at, self._to, speeds):
@@ -331,14 +367,36 @@ class SegmentedButton(_Moving):
     def _draw_now(self) -> None:
         inset = self._px(self.INSET)
         r = max(2, self._px(self._radius) - inset * 0.6)
-        img = self._base.copy()
+        img, top = self._base.copy(), self._top
+        if self._morph:
+            img, top = self._between(self._morph[0])
         for (a, b), g in zip(self._edges, self._glow):
-            if g > 0:
+            if g > 0 and not self._morph:
                 img.paste(self._lit, (0, 0), _box_mask(img.size, a, b, inset, r, round(255 * g)))
         if self._at:
             by = self._squeeze[0] * self._get_widget_scaling()
-            img.paste(self._top, (0, 0), _box_mask(img.size, self._at[0][0] + by, self._at[1][0] - by, inset, r, by=by))
+            img.paste(top, (0, 0), _box_mask(img.size, self._at[0][0] + by, self._at[1][0] - by, inset, r, by=by))
         self._show(img)
+
+    def _between(self, t: float) -> tuple[Image.Image, Image.Image]:
+        """The row without its highlight, and the highlight's labels, a share t of the way to the new options."""
+        w, h = self._cv.winfo_width(), self._cv.winfo_height()
+        plain, bold = self._pens
+        stay, fading = [], []
+        for label, (a0, b0), (a1, b1) in self._moves:
+            mid = (a0 + b0 + (a1 + b1 - a0 - b0) * t) / 2
+            spot = (label, mid - w, mid + w)
+            if a0 == b0 or a1 == b1:
+                fading.append(spot)
+                share = t if a0 == b0 else 1 - t
+            else:
+                stay.append(spot)
+        img = Image.new("RGB", (w, h), self._back())
+        img.paste(self._track, (0, 0, w, h), _box_mask((w, h), 0, w, 0, self._px(self._radius)))
+        if fading and share > 0.4:  # gone before the others get close
+            img = plain.write(img, fading, mix(self._track, self._ink, (share - 0.4) / 0.6))
+        return (plain.write(img, stay, self._ink),
+                bold.write(Image.new("RGB", (w, h), self._thumb), stay, text_on(self._thumb)))
 
     # ---- mouse ----
     def _index_at(self, x: int) -> int | None:

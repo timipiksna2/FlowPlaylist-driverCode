@@ -3,6 +3,13 @@
 The app is in **alpha**: features are still being added and settings may change between versions.
 The keyboard firmware, Pepinot, has its own version (now v7). The app shows it in the bottom-right corner.
 
+## 0.29.0-alpha — 2026-12-28
+
+- Works with the older keyboard that only has green lights: set *Key lights* on the Buttons tab to "Green only".
+  Those lights are always on (the keyboard has a switch for them), so the Lights and Effects tabs go away. The
+  screen's sleep, clock and night settings are then on the Display tab. Your colours are kept for "RGB".
+- The Guide explains every step of making your own Spotify app and connecting it.
+
 ## 0.28.0-alpha — first public version
 
 - Keys for Like, Previous, Play/Pause, Next, add to a playlist, and one you choose: play a playlist, shuffle

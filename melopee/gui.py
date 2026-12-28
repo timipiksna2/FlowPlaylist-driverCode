@@ -19,13 +19,31 @@ import requests
 from PIL import Image, ImageDraw
 
 from . import __version__, brand, motion
-from .config import (APP_DIR, KEY_NAMES, LED_MODES, MULTI_MODES, MUSIC_STYLES, PROGRESS_STYLES,
+from .config import (APP_DIR, DEFAULT_REDIRECT_URI, KEY_NAMES, LED_MODES, MULTI_MODES, MUSIC_STYLES, PROGRESS_STYLES,
                      VOLUME_MODES)
 from . import oled_preview
 from .controls import Box, Dropdown, RoundButton, SegmentedButton, Switch, still, text_on
 
 ACCENT_MODES = {"keep": "Show as is (č š ž)", "plain": "Plain letters (c s z)"}
 GUIDE_SECTIONS = [
+    ("Connect Spotify", [
+        "Melopee uses a small Spotify app of your own, so nobody sits in between. You make it once, for free; "
+        "your account needs Spotify Premium.",
+        "1. Click developer.spotify.com in the Spotify account card and log in with your Spotify account.",
+        "2. Press Create app. App name and App description can be anything, such as My desk keys (but don't "
+        "start the name with Spot).",
+        "3. Redirect URI: press Copy in the account card, paste it there and add it. It has to be exactly "
+        f"{DEFAULT_REDIRECT_URI} – localhost doesn't work. If it asks which API you use, choose Web API.",
+        "4. Accept Spotify's developer terms and press Save.",
+        "5. Copy the Client ID from your new app's page. The client secret isn't needed; never share it.",
+        "6. Paste the Client ID into the account card and press Connect.",
+        "7. Your browser opens: log in if it asks, then press Agree. Back in the app, choose your playlists in "
+        "the Buttons tab.",
+        "Invalid redirect URI: the address in your Spotify app isn't exactly the one in step 3. Correct it there "
+        "(Edit), save, and connect again.",
+        "Someone else with a keyboard should make their own app. To share yours, add them under User Management "
+        "on its page (at most five people).",
+    ]),
     ("Keyboard buttons", [
         "Like (heart): saves the song to Liked Songs. Press it twice within half a second to unlike.",
         "Multifunction: plays your chosen playlist, toggles shuffle or cycles repeat (Buttons tab).",
@@ -34,6 +52,8 @@ GUIDE_SECTIONS = [
         "active device) the app sends a normal media key instead, so these always work.",
         "Volume knob: Windows volume, Spotify volume or off (Buttons tab). If 50 % isn't in the "
         "middle of the knob, use Calibrate next to it.",
+        "Key lights: RGB, or Green only for the older keyboard. Its green lights only have the switch on "
+        "the keyboard, so the app then hides the Lights and Effects tabs. Your colours are kept.",
     ]),
     ("Lights", [
         "Modes: Rainbow, Static, Per key, Music, Fireplace or Off.",
@@ -71,6 +91,14 @@ GUIDE_SECTIONS = [
         "Show what was pressed: short pop-ups like Paused, Next, Liked on the keyboard screen.",
         "The preview shows the keyboard screen with the song playing now and where it is in the song.",
     ]),
+    ("Screen rest", [
+        "On the Display tab. Screen off with the PC: when the PC sleeps or shuts down, and if you like also "
+        "when the monitor turns off.",
+        "Clock when nothing plays: after the chosen time without music the keyboard's screen shows the "
+        "time. Music playing or any key press brings the song back.",
+        "Screen off at night: between the two times the screen stays dark. Pop-ups for key presses still "
+        "show. (The clock and night hours need keyboard firmware v7.)",
+    ]),
     ("Volume knob calibration", [
         "Buttons tab > Calibrate: turn the knob fully down, to the middle, then fully up. "
         "The keyboard stores it, so its own volume bar shows the right number.",
@@ -106,6 +134,9 @@ IDLE_TIMES = {0: "Never", 2: "After 2 min", 5: "After 5 min", 15: "After 15 min"
 REST_LOOKS = {("dim", True): "Dim lights, show clock", ("off", True): "Lights off, show clock",
               ("dim", False): "Dim lights", ("off", False): "Lights off", ("keep", True): "Only show clock"}
 NIGHT_MODES = {"dim": "Dim lights", "off": "Lights off", "dark": "Lights and screen off"}
+# keyboards without RGB: (off when the PC sleeps, off when the monitor turns off); the last one isn't offered
+SCREEN_OFF = {(False, False): "Never", (True, False): "When it sleeps", (True, True): "Sleep or monitor off",
+              (False, True): "Only monitor off"}
 HOURS = [f"{h:02d}:00" for h in range(24)]
 CYRILLIC_MODES = {"auto": "Automatic", "latin": "Convert to Latin (Ж → Ž)", "keep": "Send as is"}
 from .service import Service
@@ -295,14 +326,31 @@ BARS_S = 1 / 60  # the audio graph's frame time
 LOCKUP_H = 52  # the logo with the name, at the top of the window
 TRAY_S = 0.12  # ... and the tray icon's
 GRAPH_SLIDE_S = 0.28  # opening / closing the audio graph
+KEY_LIGHTS = {True: "RGB", False: "Green only"}
 GUIDE_TAB = {"Keyboard buttons": "Buttons", "Lights": "Lights", "Effects": "Effects", "Display": "Display",
-             "Volume knob calibration": "Buttons"}  # Guide section -> the tab a click on it opens
+             "Screen rest": "Display", "Volume knob calibration": "Buttons"}  # Guide section -> the tab a click on it opens
 TAB_GUIDE = {"Buttons": "Keyboard buttons", "Lights": "Lights", "Effects": "Effects", "Display": "Display"}
 FX_SCOPE_LABELS = {"none": "Off", "key": "Play/Pause key", "all": "All keys"}
 PRESS_SCOPE_LABELS = {"none": "Off", "key": "Pressed key", "all": "All keys"}
 FX_WAVE = {"reactive_color": "reactive_wave", "play_color": "play_wave", "pause_color": "pause_wave"}  # music starts / pauses
 FX_NAMES = {"reactive_color": "Pressed keys", "play_color": "Music starts", "pause_color": "Music pauses",
             "like_on_color": "Like key: song is liked", "like_off_color": "Like key: song not liked"}
+
+
+def guide_sections(rgb: bool) -> list:
+    """The Guide for this kind of keyboard."""
+    skip = ("Screen rest",) if rgb else ("Lights", "Effects")
+    sections = [(title, items) for title, items in GUIDE_SECTIONS if title not in skip]
+    if rgb:
+        return sections
+    green = (("firmware, lights, knob", "firmware, knob"), ("tray icon or Music lights need it", "tray icon needs it"),
+             (" and dims its lights; after 30 minutes it switches them off. It wakes", ". It wakes"))
+    out = []
+    for title, items in sections:
+        for old, new in green:
+            items = [t.replace(old, new) for t in items]
+        out.append((title, items))
+    return out
 
 
 def app_icon(px: int = 256) -> Image.Image:
@@ -461,7 +509,10 @@ class DocView(ctk.CTkFrame):
             ti = c.create_text(x0 + 18 * s, top + 14 * s, text=title, font=self.f_title, fill=C["text"], anchor="nw")
             y = c.bbox(ti)[3] + 8 * s
             for text in items:
-                c.create_text(x0 + 18 * s, y, text="•", font=self.f_text, fill=C["green"], anchor="nw")
+                step = re.match(r"(\d+\.) ", text)  # a numbered step has its number for a bullet
+                if step:
+                    text = text[step.end():]
+                c.create_text(x0 + 18 * s, y, text=step[1] if step else "•", font=self.f_text, fill=C["green"], anchor="nw")
                 it = c.create_text(x0 + 36 * s, y, text=text, font=self.f_text, fill=C["sub"], anchor="nw",
                                    width=x1 - x0 - 54 * s)
                 y = c.bbox(it)[3] + 4 * s
@@ -879,11 +930,11 @@ class App:
                     "Plug it in with a USB data cable;\nthe app looks for it every 2 seconds.")
         fw = s.get("fw") or 0
         lines = ["Keyboard connected",
-                 "Firmware: " + (f"{brand.FIRMWARE} v{fw}" if fw else "original (one colour for all keys)")]
-        lines.append(f"Lights: {LED_MODES.get(c.led_mode, c.led_mode)}"
+                 "Firmware: " + (f"{brand.FIRMWARE} v{fw}" if fw else "original (one colour for all keys)" if c.rgb else "original")]
+        lines.append("Lights: green only" if not c.rgb else f"Lights: {LED_MODES.get(c.led_mode, c.led_mode)}"
                      + ("" if c.led_mode == "off" else f", {c.led_brightness}%"))
         if getattr(self.service, "_dark", False):
-            lines.append("Lights and screen are off (PC asleep or screen off)")
+            lines.append(("Lights and screen are" if c.rgb else "Screen is") + " off (PC asleep or screen off)")
         elif s.get("resting"):
             lines.append("Resting (no music for a while, or night hours)")
         knob = s.get("knob")
@@ -1074,7 +1125,7 @@ class App:
     def _build_keyboard(self, master) -> ctk.CTkFrame:
         f = card(master, "Keyboard")
         self.tabs = SegmentedButton(
-            f, values=["Buttons", "Lights", "Effects", "Display"], command=self._switch_tab, height=38,
+            f, values=self._tab_names(), command=self._switch_tab, height=38,
             font=font(15), corner_radius=10,
             fg_color=C["field"], selected_color=C["green"], selected_hover_color=C["green_hover"],
             unselected_color=C["field"], unselected_hover_color=C["field_hover"], text_color=C["text"])
@@ -1089,6 +1140,7 @@ class App:
         self.tab_buttons = self._build_buttons_tab(host)
         self.tab_lights = self._build_lights_tab(host)
         self.tab_display = self._build_display_tab(host)
+        self._refresh_rest()
         self.tab_effects = self._build_effects_tab(host)
         self._tabs = {"Buttons": self.tab_buttons, "Lights": self.tab_lights, "Effects": self.tab_effects,
                       "Display": self.tab_display}
@@ -1099,6 +1151,33 @@ class App:
         self.tab_buttons.tkraise()
         self._tab_host, self._tab_now = host, "Buttons"
         return f
+
+    def _tab_names(self) -> list[str]:
+        return ["Buttons", "Lights", "Effects", "Display"] if self.cfg.rgb else ["Buttons", "Display"]
+
+    def _pick_key_lights(self, label: str) -> None:
+        """RGB, or the older keyboard with green lights that nothing but its own switch can change."""
+        rgb = next(k for k, t in KEY_LIGHTS.items() if t == label)
+        if rgb == self.cfg.rgb:
+            return
+        self.cfg.rgb = rgb
+        self.cfg.save()
+        self.service.config = self.cfg.copy()
+        self._refresh_rest()
+        self._rest_box_show()
+        self.tabs.change_values(self._tab_names())
+        if hasattr(self, "_drawer_pages"):
+            page = self._drawer_pages["guide"]
+
+            def rewrite() -> None:
+                page.show(page._doc[0], guide_sections(rgb))
+
+            if self._drawer_open and self._drawer_page_name == "guide":
+                self._stage.fade(page, rewrite)
+                self._guide_focus(self.tabs.get())
+            else:
+                rewrite()
+        self.say("Saved." if rgb else "Saved. The lights only have the switch on the keyboard.")
 
     def _switch_tab(self, name: str) -> None:
         """The pages slide past, like swiping on a phone, in the direction the highlight moves."""
@@ -1188,8 +1267,16 @@ class App:
                 lb.configure(text_color=C["sub"])
                 self._play_row = [ic, lb, w]
         ghost_button(f, "Calibrate", self.calibrate_knob).grid(row=len(rows) - 1, column=1, sticky="e")
+        ctk.CTkLabel(f, text="\uE706", font=icon_font(15), text_color=C["green"], width=22, height=32).grid(
+            row=len(rows), column=0, padx=(18, 10), pady=4)
+        ctk.CTkLabel(f, text="Key lights", font=self.f_row, text_color=C["text"], anchor="w", height=32).grid(
+            row=len(rows), column=1, sticky="w", pady=4)
+        self.m_lights = option_menu(f, self._pick_key_lights)
+        self.m_lights.configure(values=list(KEY_LIGHTS.values()))
+        self.m_lights.set(KEY_LIGHTS[self.cfg.rgb])
+        self.m_lights.grid(row=len(rows), column=2, sticky="e", padx=(8, 18), pady=4)
         ghost_button(f, "Reload playlists", self.load_playlists).grid(
-            row=len(rows), column=2, sticky="e", padx=18, pady=(4, 11))
+            row=len(rows) + 1, column=2, sticky="e", padx=18, pady=(4, 11))
         return f
 
     def _swatch_row(self, master, current_fn, on_pick) -> ctk.CTkFrame:
@@ -1636,7 +1723,58 @@ class App:
             row=8, column=0, columnspan=2, sticky="w", padx=18, pady=(8, 11))
         ghost_button(f, "Send test text", self._send_test_text).grid(
             row=8, column=2, sticky="e", padx=18, pady=(8, 11))
+        self._build_screen_rest(f, 9)
         return f
+
+    # ---- the screen's rest, for keyboards without RGB (otherwise it is in the Lights tab) ----
+
+    def _build_screen_rest(self, master, row: int) -> None:
+        f = self._rest_box = ctk.CTkFrame(master, fg_color="transparent")
+        f.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(0, 2))
+        f.grid_columnconfigure(1, weight=1)
+        self.m_off = option_menu(f, self._pick_screen_off)
+        self.m_off.configure(values=list(SCREEN_OFF.values())[:3], width=200)
+        self.m_off.grid(row=1, column=1, columnspan=2, sticky="e", padx=18, pady=2)
+        for r, text in ((1, "Screen off with the PC"), (2, "Clock when nothing plays"), (3, "Screen off at night")):
+            ctk.CTkLabel(f, text=text, font=font(13), text_color=C["text"], anchor="w", height=32).grid(
+                row=r, column=0, sticky="w", padx=18, pady=2)
+        self.m_clock = option_menu(f, self._pick_clock)
+        self.m_clock.configure(values=list(IDLE_TIMES.values()), width=200)
+        self.m_clock.grid(row=2, column=1, columnspan=2, sticky="e", padx=18, pady=2)
+        night = ctk.CTkFrame(f, fg_color="transparent")
+        night.grid(row=3, column=1, columnspan=2, sticky="e", padx=(0, 6), pady=2)
+        self.m_nstart2, self.m_nend2, self.sw_night2 = self._night_row(
+            night, lambda on: self._rest_cfg(night_on=on, **({"night_mode": "dark"} if on else {})))
+        self._rest_box_show()
+
+    def _rest_box_show(self) -> None:
+        (self._rest_box.grid_remove if self.cfg.rgb else self._rest_box.grid)()
+
+    def _night_row(self, f, on_toggle) -> tuple:
+        """from - to, and a switch"""
+        start = option_menu(f, lambda v: self._rest_cfg(night_start=HOURS.index(v)))
+        end = option_menu(f, lambda v: self._rest_cfg(night_end=HOURS.index(v)))
+        for col, m in ((0, start), (2, end)):
+            m.configure(values=HOURS, width=80)
+            m.grid(row=0, column=col)
+        ctk.CTkLabel(f, text="–", font=font(13), text_color=C["sub"], width=16).grid(row=0, column=1, padx=2)
+        sw = Switch(f, text="", width=46, progress_color=C["green"], button_color="#FFFFFF",
+                    button_hover_color="#E6E6E6", fg_color=C["field_hover"], command=lambda: on_toggle(bool(sw.get())))
+        sw.grid(row=0, column=3, padx=(14, 0))
+        return start, end, sw
+
+    def _pick_screen_off(self, label: str) -> None:
+        sleep, monitor = next(k for k, t in SCREEN_OFF.items() if t == label)
+        self._rest_cfg(off_on_sleep=sleep, off_on_screen_off=monitor)
+
+    def _pick_clock(self, label: str) -> None:
+        minutes = next(k for k, t in IDLE_TIMES.items() if t == label)
+        if minutes:
+            self._rest_cfg(idle_minutes=minutes, idle_clock=True)
+        elif self.cfg.idle_lights == "keep":  # resting did nothing but show the clock
+            self._rest_cfg(idle_minutes=0)
+        else:
+            self._rest_cfg(idle_clock=False)
 
     # ---- progress bar preview ------------------------------------------------
 
@@ -1791,23 +1929,13 @@ class App:
         label(row + 2, "Night hours")
         night = ctk.CTkFrame(f, fg_color="transparent")
         night.grid(row=row + 2, column=1, columnspan=2, sticky="e", padx=(0, 6), pady=4)
-        self.m_nstart = option_menu(night, lambda v: self._rest_cfg(night_start=HOURS.index(v)))
-        self.m_nend = option_menu(night, lambda v: self._rest_cfg(night_end=HOURS.index(v)))
-        for col, m in ((0, self.m_nstart), (2, self.m_nend)):
-            m.configure(values=HOURS, width=80)
-            m.grid(row=0, column=col)
-        ctk.CTkLabel(night, text="–", font=font(13), text_color=C["sub"], width=16).grid(row=0, column=1, padx=2)
-        self.sw_night = Switch(night, text="", width=46, progress_color=C["green"], button_color="#FFFFFF",
-                                      button_hover_color="#E6E6E6", fg_color=C["field_hover"],
-                                      command=lambda: self._rest_cfg(night_on=bool(self.sw_night.get())))
-        self.sw_night.grid(row=0, column=3, padx=(14, 0))
+        self.m_nstart, self.m_nend, self.sw_night = self._night_row(night, lambda on: self._rest_cfg(night_on=on))
 
         label(row + 3, "At night", last=True)
         self.m_nmode = option_menu(f, lambda v: self._rest_cfg(
             night_mode=next(k for k, t in NIGHT_MODES.items() if t == v)))
         self.m_nmode.configure(values=list(NIGHT_MODES.values()), width=200)
         self.m_nmode.grid(row=row + 3, column=2, sticky="e", padx=18, pady=(4, 11))
-        self._refresh_rest()
 
     def _pick_rest_look(self, label: str) -> None:
         lights, clock = next(k for k, t in REST_LOOKS.items() if t == label)
@@ -1838,6 +1966,16 @@ class App:
         for m in (self.m_nstart, self.m_nend, self.m_nmode):
             m.configure(state=on)
         (self.sw_night.select if c.night_on else self.sw_night.deselect)()
+        # the same settings as the Display tab shows them without RGB
+        dark = c.night_on and c.night_mode == "dark"
+        self.m_clock.set(IDLE_TIMES.get(c.idle_minutes, f"After {c.idle_minutes} min") if c.idle_clock else IDLE_TIMES[0])
+        self.m_nstart2.set(HOURS[c.night_start % 24])
+        self.m_nend2.set(HOURS[c.night_end % 24])
+        for m in (self.m_nstart2, self.m_nend2):
+            m.configure(state="normal" if dark else "disabled")
+        self.m_off.set(SCREEN_OFF[c.off_on_sleep, c.off_on_screen_off])
+        for sw, on in ((self.sw_night2, dark), (self.sw_sleep, c.off_on_sleep), (self.sw_screen, c.off_on_screen_off)):
+            (sw.select if on else sw.deselect)()
 
     def _switch(self, master, row: int, text: str, field: str, last: bool = False) -> ctk.CTkSwitch:
         ctk.CTkLabel(master, text=text, font=font(13), text_color=C["text"], anchor="w", height=30).grid(
@@ -2355,7 +2493,7 @@ class App:
         self._drawer_pages: dict[str, DocView] = {}
         for name in DRAWER_PAGES:
             heading, sections = {
-                "guide": lambda: ("How to use your keyboard", GUIDE_SECTIONS),
+                "guide": lambda: ("How to use your keyboard", guide_sections(self.cfg.rgb)),
                 "changes": lambda: (f"Version changes · now {__version__}", read_notes("CHANGELOG.md", "About versions")),
                 "about": lambda: (f"About {brand.NAME}", read_notes("ABOUT.md", brand.NAME))}[name]()
             page = DocView(body)
@@ -2395,7 +2533,7 @@ class App:
         page = self._drawer_pages["guide"]
         page.update_idletasks()
         page._resized()
-        title = TAB_GUIDE.get(tab)
+        title = TAB_GUIDE.get(tab) if self.cfg.client_id else "Connect Spotify"  # first things first
         page.highlight(title)
         page.glide_to(title)
 
@@ -3118,7 +3256,7 @@ def _guard_dpi_scaling() -> None:
     tracker.get_window_dpi_scaling = classmethod(safe)
 
 
-WINDOW_H = 1130  # logical px the window needs at most, title bar included
+WINDOW_H = 1150  # logical px the window needs at most, title bar included
 
 
 def _fit_to_screen(root) -> None:

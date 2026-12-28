@@ -121,7 +121,7 @@ class Service:
         self._next_poll = 0.0
         self._backoff_until = 0.0  # Spotify's rate limit
         self._net_until = 0.0      # no connection: next try
-        self._like_was = config.like_light
+        self._like_was = config.shows_liked
         self._stats_asked = 0.0
         self._wd_logged = False
         self._last_pb: Playback | None = None
@@ -334,6 +334,8 @@ class Service:
         """(kind, payload, brightness): kind 'mode' = '5' Rainbow/#colour, 'keys' = '8' per-key colours.
 
         like: colour for the Like key (liked / not liked), or None."""
+        if not cfg.rgb:
+            return "none", "", 0
         b = 0 if cfg.led_mode == "off" else cfg.led_brightness
         kb = list(cfg.led_key_bright)
         dimmed = any(v < 100 for v in kb)
@@ -357,7 +359,7 @@ class Service:
         """Like key colour from the current song's liked state (None = normal light)."""
         cfg = self.config
         liked = self.status.get("liked")
-        if not cfg.like_light or self.kb.fw_version < 2 or liked is None or cfg.led_mode == "off":
+        if not cfg.shows_liked or self.kb.fw_version < 2 or liked is None or cfg.led_mode == "off":
             return None
         return cfg.like_on_color if liked else cfg.like_off_color
 
@@ -371,10 +373,15 @@ class Service:
             if kind == "keys":
                 self.kb.set_key_colors([led_gamma(c) for c in payload])
                 self.kb.set_brightness(bright)
+            elif kind == "none":  # nothing to control; an RGB keyboard set to this by mistake goes dark
+                self.kb.set_brightness(0)
             else:
                 self.kb.set_lights(payload if payload == "Rainbow" else led_gamma(payload), bright)
             self._lights_sent = want
-            log.info("lights -> %s %s, brightness %s", kind, payload, bright)
+            if kind == "none":
+                log.info("lights: green only, not controlled by the app")
+            else:
+                log.info("lights -> %s %s, brightness %s", kind, payload, bright)
 
     # ---- light effects (animated by the app with per-key colours) ----------
 
@@ -390,7 +397,7 @@ class Service:
             bright = list(getattr(self.config, field + "_bright", bright))
             # a key that keeps its own colour at 100 % would not change at all
             keys = [k for k in keys if not (skip[k] and bright[k] >= 100)]
-        if self.kb.fw_version < 2 or self._dark or not keys:
+        if self.kb.fw_version < 2 or self._dark or not keys or not self.config.rgb:
             return
         to_rgb = lambda c: tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))  # noqa: E731
         per = None
@@ -517,15 +524,15 @@ class Service:
     def _render_lights(self) -> None:
         now = time.monotonic()
         with self._fx_lock:
-            self._fx = [f for f in self._fx if now - f["start"] < f["end"]]
+            self._fx = [f for f in self._fx if now - f["start"] < f["end"] and self.config.rgb]
             active = list(self._fx)
-        music = self.config.led_mode == "music" and self.kb.fw_version >= 2 and not self._dark
+        animated = self.kb.fw_version >= 2 and self.config.rgb
+        music = self.config.led_mode == "music" and animated and not self._dark
         self.spectrum.want("lights", music and bool(self.status.get("playing")))
-        fire = self.config.led_mode == "fire" and self.kb.fw_version >= 2
+        fire = self.config.led_mode == "fire" and animated
         dimmed = any(v < 100 for v in self.config.led_key_bright)
         animate = music or fire or (self.config.led_mode == "rainbow"
-                                    and (self.like_color() is not None or dimmed)
-                                    and self.kb.fw_version >= 2)
+                                    and (self.like_color() is not None or dimmed) and animated)
         if (not active and not animate) or self._dark:
             if self._fx_running:  # an effect just ended: put the normal lights back
                 self._fx_running = False
@@ -645,7 +652,7 @@ class Service:
                 screen = 2
         if self._dark:
             screen = 2
-        return scale, screen
+        return (scale if cfg.rgb else 100), screen
 
     def _sync_rest(self) -> None:
         if self.kb.fw_version < 7:
@@ -660,7 +667,7 @@ class Service:
             self.kb.set_light_scale(want[0])
             self.kb.set_screen(want[1])
             if self._rest_sent is not None or want != (100, 0):
-                log.info("lights %s %%, screen %s", want[0], ("song", "clock", "off")[want[1]])
+                log.info("%sscreen %s", f"lights {want[0]} %, " if self.config.rgb else "", ("song", "clock", "off")[want[1]])
             self._rest_sent = want
         self.status["resting"] = want != (100, 0)
 
@@ -728,8 +735,8 @@ class Service:
             self._watch_window()
             if self._shown is None:
                 self._run(self._show_again)
-            if self.config.like_light != self._like_was:
-                self._like_was = self.config.like_light
+            if self.config.shows_liked != self._like_was:
+                self._like_was = self.config.shows_liked
                 self._next_poll = min(self._next_poll, time.monotonic())  # is this song liked?
             wait = max(0.0, self._next_poll - time.monotonic())
             try:
@@ -859,7 +866,7 @@ class Service:
     def _check_liked(self, sp: SpotifyClient, pb: Playback | None) -> None:
         """Keeps status['liked'] (True / False / None) for the Like key light."""
         tid = pb.track_id if pb else None
-        if not self.config.like_light or not tid:
+        if not self.config.shows_liked or not tid:
             self.status["liked"] = None
             self._liked_at = (None, 0.0)
             return

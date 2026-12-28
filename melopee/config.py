@@ -113,6 +113,7 @@ class Config:
     multi_mode: str = "play_playlist"
     volume_mode: str = "system"
     poll_seconds: float = 1.0
+    rgb: bool = True                # False: the older keyboard, whose green lights no software can change
     led_mode: str = "rainbow"
     led_color: str = brand.ACCENT
     led_brightness: int = 50
@@ -241,6 +242,11 @@ class Config:
         except Exception:
             log.exception("Could not save settings to %s", CONFIG_PATH)
             raise
+
+    @property
+    def shows_liked(self) -> bool:
+        """The Like key's light tells whether the song is liked."""
+        return self.like_light and self.rgb
 
     def copy(self) -> "Config":
         return dataclasses.replace(self)

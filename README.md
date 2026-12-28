@@ -33,12 +33,22 @@ You need Windows 10 or 11, the keyboard, and for controlling playback **Spotify 
    The program isn't signed, so Windows may say "Windows protected your PC". *More info → Run anyway* starts it.
    If you'd rather not, run it from source (below).
 2. Make your own free Spotify app. Melopee has no shared one, so nobody else sits between you and Spotify.
-   - Open <https://developer.spotify.com/dashboard> and press *Create app*.
-   - Redirect URI: `http://127.0.0.1:8888/callback`; API: *Web API*.
-   - Copy its **Client ID**. The client secret isn't needed; never share it.
-3. Paste the Client ID into Melopee and press **Connect**.
+   - Open <https://developer.spotify.com/dashboard> and log in with your Spotify account.
+   - Press **Create app**. *App name* and *App description* can be anything (but don't start the name with "Spot").
+   - Add this *Redirect URI*, exactly like that (`localhost` doesn't work): `http://127.0.0.1:8888/callback`.
+     If it asks which API you use, choose *Web API*.
+   - Accept the developer terms and press **Save**.
+   - Copy the **Client ID** from your new app's page. The client secret isn't needed; never share it.
+3. Paste the Client ID into Melopee and press **Connect**. Your browser opens: log in if it asks, then press **Agree**.
+   Back in Melopee, choose your playlists on the *Buttons* tab.
+
+4. Does your keyboard only have green lights? Set **Key lights** on the *Buttons* tab to **Green only**.
 
 ![First start](docs/connect.png)
+
+If the browser shows *Invalid redirect URI*, the address in your Spotify app isn't exactly the one above: correct it
+there and connect again. Someone else should make their own Spotify app; to share yours, add them under *User
+Management* on its page (at most five people).
 
 The **Guide** button in the app explains every setting. Under *About* are the terms of use and the privacy notes
 (also in [ABOUT.md](ABOUT.md)): no server, no analytics, everything stays on your PC.
@@ -54,6 +64,10 @@ A Seeed XIAO RP2040 with:
 | Volume knob (potentiometer) | A0 |
 | Screen: SSD1306 128×32, I²C | SDA D4, SCL D5 |
 | 6 × WS2812-type LEDs, in key order | D7 |
+
+There is also an older version of the keyboard with plain green lights. They are always on (it has a switch for them),
+so nothing in the app or in Pepinot can change them; everything else is the same. Pepinot hasn't been tried on that
+one yet.
 
 The board and the original idea are KnedlOF's: see
 [Spotify-keyboard-arduino](https://github.com/KnedlOF/Spotify-keyboard-arduino).

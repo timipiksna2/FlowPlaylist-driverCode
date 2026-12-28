@@ -123,7 +123,8 @@ def main() -> None:
 
     service = Service(Config.load())
     c = service.config
-    log.info("Settings: lights %s/%s%%, knob %s, client id %s", c.led_mode, c.led_brightness, c.knob_fw,
+    log.info("Settings: lights %s, knob %s, client id %s",
+             f"{c.led_mode}/{c.led_brightness}%" if c.rgb else "green only", c.knob_fw,
              "set" if c.client_id else "missing")
     service.start()
     from . import autostart, launcher
